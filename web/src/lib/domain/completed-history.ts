@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { db, id } from '@/lib/db';
 import type { Actor } from '@/lib/auth/actor';
+import { ROLE_SUPERVISOR } from '@/lib/auth/rbac';
 import { DocumentStatus } from '@/lib/domain/document-status';
 import { REVIEW_SELECT, collection, type ReviewRow } from '@/lib/domain/request-review';
 import { ORIGIN_INTERNAL, documentScope } from '@/lib/domain/scope';
@@ -40,18 +41,21 @@ export function completedScope(actor: Actor): Prisma.documentsWhereInput {
     status: DocumentStatus.Completed,
   };
 
-  // Staff: their own finished work, as the Completed tile counts it.
-  if (!actor.can('assign documents')) {
-    return { ...base, assigned_to: id(actor.id) };
+  if (actor.can('manage system')) {
+    return base;
   }
 
-  // A supervisor reads their office; org-wide admins read everything.
-  const office =
-    !actor.can('manage system') && actor.departmentId !== null
-      ? { department_id: id(actor.departmentId) }
-      : {};
+  // Everyone in a department (both staff and supervisors) sees their office's
+  // completed requests; org-wide supervisors without an office see all.
+  if (actor.departmentId !== null) {
+    return { AND: [base, documentScope(actor), { department_id: id(actor.departmentId) }] };
+  }
 
-  return { AND: [base, documentScope(actor), office] };
+  if (actor.can('assign documents') || actor.hasRole(ROLE_SUPERVISOR)) {
+    return { AND: [base, documentScope(actor)] };
+  }
+
+  return { ...base, assigned_to: id(actor.id) };
 }
 
 function filtersWhere(filters: CompletedFilters): Prisma.documentsWhereInput {

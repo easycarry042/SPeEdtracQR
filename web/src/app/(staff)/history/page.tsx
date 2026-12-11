@@ -8,16 +8,15 @@ import { pageList } from '@/components/review/page-list';
 import { routes } from '@/lib/routes';
 import { formatNaive } from '@/lib/time';
 import { HistoryFilterBar } from './filter-bar';
+import { HistoryTable, type HistoryDisplayRow } from './history-table';
 
 export const metadata: Metadata = { title: 'History' };
 
 export const dynamic = 'force-dynamic';
 
 /**
- * Port of `history/index.blade.php` — completed requests in the viewer's
- * scope, searchable and filterable, 15 a page, with a CSV export of the same
- * rows. (The dashboards' Completed tabs page the same history in the Review
- * modal's shape; this page is the archive and the export.)
+ * Completed requests across all departments, searchable and filterable, 15 a
+ * page, with per-request activity logs and CSV export.
  */
 export default async function HistoryPage({
   searchParams,
@@ -29,84 +28,48 @@ export default async function HistoryPage({
   const filters: HistoryFilters = {
     search: query.search ?? '',
     document_type: query.document_type ?? '',
+    department: query.department ?? '',
     from: query.from ?? '',
     to: query.to ?? '',
   };
   const data = await historyPage(actor, Number(query.page ?? 1), filters);
-  const active = Object.fromEntries(Object.entries(filters).filter(([, value]) => value)) as Record<string, string>;
+  const active = Object.fromEntries(
+    Object.entries(filters).filter(([, value]) => value),
+  ) as Record<string, string>;
   const firstIndex = (data.page - 1) * PER_PAGE;
+
+  const displayRows: HistoryDisplayRow[] = data.rows.map((row) => ({
+    id: row.id,
+    trackingNumber: row.trackingNumber,
+    origin: row.origin,
+    fileName: row.fileName,
+    purpose: row.purpose,
+    documentType: row.documentType,
+    departmentLabel:
+      row.involvedDepartments.length > 1
+        ? row.involvedDepartments.join(' → ')
+        : row.departmentName ?? '—',
+    involvedDepartments: row.involvedDepartments,
+    assignedStaff: row.assignedStaff,
+    statusLabel: statusLabel(fromLoose(row.status)),
+    createdAtLabel: row.createdAt ? formatNaive(row.createdAt, 'M j, Y') : '—',
+    completedAtLabel: row.completedAt ? formatNaive(row.completedAt, 'M j, Y') : '—',
+    logs: row.logs,
+    steps: row.steps,
+  }));
 
   return (
     <AuthenticatedPage title="History">
       <div className="page-shell page-shell-loose">
-        <HistoryFilterBar filters={filters} documentTypes={data.documentTypes} exportUrl={routes.historyExport(active)} />
+        <HistoryFilterBar
+          filters={filters}
+          documentTypes={data.documentTypes}
+          departments={data.departments}
+          exportUrl={routes.historyExport(active)}
+        />
 
         <div className="panel">
-          <div className="overflow-x-auto">
-            <table className="reg min-w-full">
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>File name</th>
-                  <th>Tracking ID</th>
-                  <th>Date</th>
-                  <th>Category</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.rows.length === 0 ? (
-                  <tr>
-                    <td colSpan={6}>
-                      <div className="cr-empty">
-                        <div className="cr-empty-icon">
-                          <svg
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="1.6"
-                            viewBox="0 0 24 24"
-                            aria-hidden="true"
-                          >
-                            <path
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              d="m21 21-4.3-4.3M10.5 18a7.5 7.5 0 1 1 0-15 7.5 7.5 0 0 1 0 15Z"
-                            />
-                          </svg>
-                        </div>
-                        <p className="cr-empty-title">No records match</p>
-                        <p className="cr-empty-msg">
-                          History lists completed requests only. Nothing here matches the current
-                          search or filters — try broadening your terms.
-                        </p>
-                      </div>
-                    </td>
-                  </tr>
-                ) : null}
-                {data.rows.map((row, index) => (
-                  <tr key={row.id}>
-                    <td className="idx mono">{firstIndex + index + 1}</td>
-                    <td className="nm">{row.fileName}</td>
-                    <td>
-                      <Link
-                        href={`/track/${encodeURIComponent(row.trackingNumber)}`}
-                        className="code"
-                      >
-                        {row.trackingNumber}
-                      </Link>
-                    </td>
-                    <td className="mono muted">
-                      {row.createdAt ? formatNaive(row.createdAt, 'M j, Y') : '—'}
-                    </td>
-                    <td className="muted">{row.documentType}</td>
-                    <td>
-                      <span className="pill p-green">{statusLabel(fromLoose(row.status))}</span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <HistoryTable rows={displayRows} firstIndex={firstIndex} />
 
           {data.lastPage > 1 ? (
             <nav className="st-pager foot" aria-label="History pages">

@@ -160,7 +160,7 @@ describe('scope.canAccessDocument — department and involvement boundaries', ()
     expect(canAccessDocument(internalDoc, superAdmin)).toBe(true);
   });
 
-  it('allows same-office co-handlers to view unaccepted external files, then denies after another handler accepts', () => {
+  it('allows same-office staff to view department external files even after a colleague accepts, while denying other offices', () => {
     const unaccepted = {
       origin: ORIGIN_EXTERNAL,
       department_id: 1,
@@ -175,6 +175,12 @@ describe('scope.canAccessDocument — department and involvement boundaries', ()
       canAccessDocument(
         { ...unaccepted, accepted_at: new Date('2026-11-27T10:00:00Z') },
         coHandlerDept1,
+      ),
+    ).toBe(true);
+    expect(
+      canAccessDocument(
+        { ...unaccepted, accepted_at: new Date('2026-11-27T10:00:00Z') },
+        staffDept3,
       ),
     ).toBe(false);
   });

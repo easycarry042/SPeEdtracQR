@@ -84,6 +84,23 @@ describe('history', () => {
     expect(where).toContain('"created_at":{"gte"');
     expect(where).toContain('"created_at":{"lt"');
   });
+
+  it('includes completed requests across all departments for staff and supervisors, and supports filtering by department', async () => {
+    await history.historyPage(actor(['advance documents'], ['staff']), 1, {});
+
+    const unfilteredWhere = json(count.mock.calls[0][0].where);
+    expect(unfilteredWhere).toContain('"status":"completed"');
+    expect(unfilteredWhere).not.toContain('"department_id":3');
+    expect(unfilteredWhere).not.toContain('"assigned_to":5');
+
+    vi.clearAllMocks();
+    count.mockResolvedValue(0);
+    findMany.mockResolvedValue([]);
+
+    await history.historyPage(actor(['assign documents'], ['Supervisor']), 1, { department: '7' });
+    const deptWhere = json(count.mock.calls[0][0].where);
+    expect(deptWhere).toContain('"department_id":7');
+  });
 });
 
 describe('exports', () => {

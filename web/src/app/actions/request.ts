@@ -16,14 +16,12 @@ import * as lending from '@/lib/domain/lending';
 import * as submission from '@/lib/domain/request-submission';
 import { departmentTriagers } from '@/lib/domain/triagers';
 import { notifyMany } from '@/lib/domain/notifications';
+import { usersWithPermission } from '@/lib/auth/rbac';
 import { logOnDocument } from '@/lib/activity';
 import { queueMail } from '@/lib/mail/send';
 import { ticketSubmittedMail } from '@/lib/mail/ticket-submitted';
 import { citizenTrackingUrl } from '@/lib/domain/document';
 import { now, parseNaive } from '@/lib/time';
-import { resolveAutoDispatch } from '@/lib/domain/auto-dispatch';
-import { logSystemComment } from '@/lib/domain/comments';
-import { assignmentNoticeMail } from '@/lib/mail/assignment-notice';
 import { tracking } from '@/lib/config';
 import { routes } from '@/lib/routes';
 
@@ -198,10 +196,8 @@ export async function submitRequest(form: FormData): Promise<SubmitResult> {
   const trackingNumber = await qr.generateTrackingNumber();
   const timestamp = now();
 
-  // Option B: Auto-dispatch to the primary handler if configured on this request type.
-  // Uses least-loaded rotation across active handlers. If unmapped, autoAssignee is null
-  // and the document enters the unassigned Department Pool (Option A).
-  const autoAssignee = type?.id ? await resolveAutoDispatch(type.id) : null;
+  // Route new citizen requests directly into the department's open pool so any
+  // staff member in that department can pick them up and process them.
 
   // The request and its reservation are saved together. For a facility the
   // resource's bookings are locked first and the clash check runs again, so
@@ -249,9 +245,9 @@ export async function submitRequest(form: FormData): Promise<SubmitResult> {
         // flow is visible here.
         origin: ORIGIN_EXTERNAL,
         created_by: null, // submitted by a citizen, not a staff user
-        assigned_to: autoAssignee ? id(autoAssignee.id) : null,
-        assigned_by: null, // auto-dispatched by system
-        assigned_at: autoAssignee ? timestamp : null,
+        assigned_to: null,
+        assigned_by: null,
+        assigned_at: null,
         accepted_at: null,
         created_at: timestamp,
         updated_at: timestamp,
@@ -322,58 +318,46 @@ export async function submitRequest(form: FormData): Promise<SubmitResult> {
 
   await logOnDocument(documentId, 'Citizen submitted online request');
 
-  if (autoAssignee) {
-    await logOnDocument(
-      documentId,
-      `Auto-assigned to ${autoAssignee.name} based on request type routing`,
-    );
-    await logSystemComment(
-      documentId,
-      `Auto-assigned to ${autoAssignee.name} based on request type routing — awaiting staff acceptance`,
-    );
+  // Header-bell ping: notify the department's Supervisors and staff so any
+  // available staff member in the department can pick up the request.
+  const deptId =
+    type?.department_id === null || type?.department_id === undefined
+      ? null
+      : toId(type.department_id);
 
-    // Bell notification for the assigned staff member
-    await notifyMany([toId(autoAssignee.id)], {
-      title: `New assignment: ${trackingNumber}`,
-      body: `Auto-assigned to you: ${documentType || 'Document'}.`,
-      url: routes.staffDashboard({ open: trackingNumber }),
-      tracking_number: trackingNumber,
-      event: 'assigned',
-    });
+  const [triagers, deptStaff] = await Promise.all([
+    departmentTriagers(deptId),
+    deptId !== null ? usersWithPermission('accept documents', deptId) : Promise.resolve([]),
+  ]);
 
-    if (autoAssignee.email && tracking.notifyStaffOnAssignment) {
-      queueMail(
-        assignmentNoticeMail({
-          to: autoAssignee.email,
-          assigneeName: autoAssignee.name,
-          trackingNumber,
-          documentType,
-        }),
-      );
-    }
-  }
-
-  // Header-bell ping: notify the department's Supervisors.
-  // If auto-assigned, supervisors know who was assigned.
-  // If unassigned, supervisors know it landed in the Department Pool for staff to claim.
-  const triagers = await departmentTriagers(
-    type?.department_id === null || type?.department_id === undefined ? null : toId(type.department_id),
-  );
-
-  const triagerIds = triagers
-    .map((triager) => triager.id)
-    .filter((id) => id !== (autoAssignee ? toId(autoAssignee.id) : 0));
+  const triagerIds = triagers.map((triager) => triager.id);
+  const triagerSet = new Set(triagerIds);
+  const staffIds = deptStaff.map((member) => member.id).filter((uid) => !triagerSet.has(uid));
 
   if (triagerIds.length > 0) {
     await notifyMany(triagerIds, {
       event: 'new_ticket',
-      title: autoAssignee ? 'New request auto-assigned' : 'New request in department pool',
+      title: 'New request in department pool',
       body: [
         documentType || 'Document',
         citizenName || 'no name',
-        autoAssignee ? `Assigned to ${autoAssignee.name}` : 'Unassigned (Open Requests pool)',
+        'Unassigned (Available Pool)',
       ].join(' — '),
       url: citizenTrackingUrl(trackingNumber),
+      tracking_number: trackingNumber,
+    });
+  }
+
+  if (staffIds.length > 0) {
+    await notifyMany(staffIds, {
+      event: 'new_ticket',
+      title: 'New request in department pool',
+      body: [
+        documentType || 'Document',
+        citizenName || 'no name',
+        'Ready to claim in your department pool',
+      ].join(' — '),
+      url: routes.staffDashboard({ tab: 'pool', open: trackingNumber }),
       tracking_number: trackingNumber,
     });
   }

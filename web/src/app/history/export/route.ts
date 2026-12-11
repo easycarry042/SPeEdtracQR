@@ -19,19 +19,22 @@ export async function GET(request: NextRequest): Promise<Response> {
   const rows = await historyExportRows(actor, {
     search: query.get('search') ?? undefined,
     document_type: query.get('document_type') ?? undefined,
+    department: query.get('department') ?? undefined,
     from: query.get('from') ?? undefined,
     to: query.get('to') ?? undefined,
   });
 
   return csvResponse('documents_history.csv', [
-    ['Tracking Number', 'Document Type', 'Citizen Name', 'Status', 'Assignee', 'Created At'],
+    ['Tracking Number', 'Document Type', 'Department', 'Citizen / Request', 'Status', 'Assignee', 'Created At', 'Completed At'],
     ...rows.map((row) => [
       row.tracking_number,
       row.document_type,
-      row.citizen_name ?? 'N/A',
+      row.department?.name ?? row.requestingDepartment?.name ?? 'N/A',
+      row.citizen_name ?? row.purpose ?? 'N/A',
       row.status,
       row.assignee?.name ?? 'Unassigned',
       row.created_at ? toDateTimeString(row.created_at) : '',
+      row.completed_at ? toDateTimeString(row.completed_at) : '',
     ]),
   ]);
 }

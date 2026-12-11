@@ -184,6 +184,27 @@ export default async function DashboardPage({
     collection(clearanceRows, actor),
   ]);
 
+  const openTracking = open ? open.trim().toUpperCase() : null;
+  let initialOpen = openTracking
+    ? [...pending, ...active, ...clearance].find((row) => row.trackingNumber === openTracking) ?? null
+    : null;
+
+  if (openTracking && !initialOpen) {
+    const deepDoc = await db.documents.findFirst({
+      where: {
+        tracking_number: openTracking,
+        deleted_at: null,
+        origin: { not: ORIGIN_INTERNAL },
+        OR: [documentScope(actor), { status: DocumentStatus.Completed }],
+      },
+      select: REVIEW_SELECT,
+    });
+
+    if (deepDoc) {
+      [initialOpen] = await collection([deepDoc], actor);
+    }
+  }
+
   const activeByStaff = new Map(
     staffActiveRows.map((r) => [Number(r.assigned_to), r._count.assigned_to]),
   );
@@ -346,7 +367,8 @@ export default async function DashboardPage({
           }))}
           activeTab={activeTab}
           search={search}
-          openTracking={open ?? null}
+          openTracking={openTracking}
+          initialOpen={initialOpen}
           officeName={actor.departmentName}
           spansDepartments={spansDepartments}
         />

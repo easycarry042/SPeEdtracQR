@@ -47,8 +47,20 @@ beforeEach(() => {
 });
 
 describe('completedScope', () => {
-  it('gives staff only what they handled', () => {
-    expect(completedScope(staff)).toMatchObject({ assigned_to: 5n, status: 'completed', deleted_at: null });
+  it('gives staff their department completed requests', () => {
+    const scope = completedScope(staff) as { AND: unknown[] };
+
+    expect(scope.AND).toContainEqual({ department_id: 3n });
+  });
+
+  it('gives staff without a department only what they handled', () => {
+    const noDeptStaff = actor(['advance documents'], { departmentId: null });
+
+    expect(completedScope(noDeptStaff)).toMatchObject({
+      assigned_to: 5n,
+      status: 'completed',
+      deleted_at: null,
+    });
   });
 
   it('gives a supervisor their own office', () => {
@@ -58,9 +70,7 @@ describe('completedScope', () => {
   });
 
   it('gives an org-wide admin every office', () => {
-    const scope = completedScope(admin) as { AND: unknown[] };
-
-    expect(scope.AND).not.toContainEqual({ department_id: 3n });
+    expect(json(completedScope(admin))).not.toContain('"department_id"');
   });
 
   it('never includes internal requests', () => {

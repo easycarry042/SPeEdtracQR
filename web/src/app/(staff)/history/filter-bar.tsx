@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import type { HistoryFilters } from '@/lib/domain/history';
+import type { HistoryDepartmentOption, HistoryFilters } from '@/lib/domain/history';
 
 /**
  * History's search row and filter panel. Typing searches after a pause, and
@@ -12,16 +12,20 @@ import type { HistoryFilters } from '@/lib/domain/history';
 export function HistoryFilterBar({
   filters,
   documentTypes,
+  departments,
   exportUrl,
 }: {
   filters: HistoryFilters;
   documentTypes: string[];
+  departments: HistoryDepartmentOption[];
   exportUrl: string;
 }) {
   const router = useRouter();
   const pathname = usePathname();
   const [values, setValues] = useState(filters);
-  const [open, setOpen] = useState(Boolean(filters.document_type || filters.from || filters.to));
+  const [open, setOpen] = useState(
+    Boolean(filters.document_type || filters.department || filters.from || filters.to),
+  );
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const apply = (next: HistoryFilters): void => {
@@ -103,7 +107,23 @@ export function HistoryFilterBar({
       </div>
 
       {open ? (
-        <div className="grid grid-cols-1 gap-3 rounded-2xl border border-gray-200/90 bg-white p-4 shadow-sm sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 rounded-2xl border border-gray-200/90 bg-white p-4 shadow-sm sm:grid-cols-2 lg:grid-cols-5">
+          <label className="sr-only" htmlFor="historyDepartment">
+            Department
+          </label>
+          <select
+            id="historyDepartment"
+            value={values.department ?? ''}
+            onChange={(event) => change('department', event.target.value)}
+            className="h-ctl rounded-xl border border-gray-200 bg-white px-3 text-sm shadow-sm focus:border-emerald-400 focus:outline-none"
+          >
+            <option value="">All Departments</option>
+            {departments.map((dept) => (
+              <option key={dept.id} value={String(dept.id)}>
+                {dept.name}
+              </option>
+            ))}
+          </select>
           <label className="sr-only" htmlFor="historyType">
             Category
           </label>
@@ -144,7 +164,7 @@ export function HistoryFilterBar({
             <button
               type="button"
               onClick={() => {
-                const cleared = { search: '', document_type: '', from: '', to: '' };
+                const cleared = { search: '', document_type: '', department: '', from: '', to: '' };
                 setValues(cleared);
                 apply(cleared);
               }}

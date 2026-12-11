@@ -79,20 +79,24 @@ export function documentScope(actor: Actor | null): Prisma.documentsWhereInput {
     return {};
   }
 
-  if (actor.hasRole(ROLE_SUPERVISOR)) {
+  if (actor.hasRole(ROLE_SUPERVISOR) && actor.departmentId === null) {
     // A supervisor who heads no particular office is not scoped to one; scoping
     // them to nothing would blank out their History and Reports instead.
-    if (actor.departmentId === null) {
-      return {};
-    }
+    return {};
+  }
 
+  if (actor.departmentId !== null) {
     const departmentId = id(actor.departmentId);
 
     return {
       OR: [
         { department_id: departmentId },
-        // Unrouted citizen intake is every triager's to pick up.
-        { department_id: null, origin: { not: ORIGIN_INTERNAL } },
+        { assigned_to: id(actor.id) },
+        { created_by: id(actor.id) },
+        // Unrouted citizen intake is every triager's and department staff's to pick up.
+        ...(actor.hasRole(ROLE_SUPERVISOR) || canViewUnclaimedQueue(actor)
+          ? [{ department_id: null, origin: { not: ORIGIN_INTERNAL } }]
+          : []),
         // Internal requests carry no department_id, so "this office's" means
         // filed by it or passed through it — not simply "has no office".
         {
@@ -227,6 +231,11 @@ export function canAccessDocument(
 
   if (actor.hasRole(ROLE_SUPERVISOR)) {
     return actor.departmentId === null || inActorOffice;
+  }
+
+  // All staff in the handling department may view and pick up department requests.
+  if (actor.departmentId !== null && document.department_id === actor.departmentId) {
+    return true;
   }
 
   if (document.assigned_to === null && canViewUnclaimedQueue(actor)) {

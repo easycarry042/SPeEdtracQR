@@ -341,7 +341,6 @@ export async function claim(
   const docDept = document.department_id ? toId(document.department_id) : null;
   const actorDept = actor.departmentId ?? null;
   if (
-    actorDept !== null &&
     docDept !== null &&
     actorDept !== docDept &&
     !canViewAll(actor)
@@ -698,8 +697,15 @@ export async function acceptAssignment(
   const isAssignee = assignedTo === actor.id;
 
   if (!isAssignee) {
+    const docDept = document.department_id === null ? null : toId(document.department_id);
+    const actorDept = actor.departmentId ?? null;
+    const sameDeptPickUp =
+      document.accepted_at === null &&
+      (actor.can('accept documents') || actor.can('advance documents') || actor.hasRole('staff')) &&
+      (docDept === null || actorDept === docDept || canViewAll(actor));
+
     const handler =
-      document.accepted_at === null && db.request_type_handlers?.findFirst
+      !sameDeptPickUp && document.accepted_at === null && db.request_type_handlers?.findFirst
         ? await db.request_type_handlers.findFirst({
             where: {
               user_id: id(actor.id),
@@ -709,8 +715,8 @@ export async function acceptAssignment(
           })
         : null;
 
-    if (!handler) {
-      throw new ActionError('Only the assigned staff member can respond to this assignment.', 403);
+    if (!sameDeptPickUp && !handler) {
+      throw new ActionError('Only the assigned staff member or department staff can pick up this request.', 403);
     }
   }
 

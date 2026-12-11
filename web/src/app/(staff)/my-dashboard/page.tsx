@@ -3,7 +3,7 @@ import { db, id } from '@/lib/db';
 import { requireActor } from '@/lib/auth/actor';
 import { AuthenticatedPage } from '@/components/shell/authenticated-page';
 import { DocumentStatus, activeValues } from '@/lib/domain/document-status';
-import { ORIGIN_INTERNAL } from '@/lib/domain/scope';
+import { ORIGIN_INTERNAL, canViewUnclaimedQueue, documentScope } from '@/lib/domain/scope';
 import { REVIEW_SELECT, collection } from '@/lib/domain/request-review';
 import { completedCount } from '@/lib/domain/completed-history';
 import { atRisk } from '@/lib/domain/sla-watch';
@@ -38,20 +38,28 @@ export default async function StaffDashboardPage({
       ? { department_id: id(actor.departmentId) }
       : { department_id: { lt: 0 } };
 
+  const poolDeptFilter = actor.can('view all documents')
+    ? {}
+    : actor.departmentId !== null
+      ? canViewUnclaimedQueue(actor)
+        ? { OR: [{ department_id: id(actor.departmentId) }, { department_id: null }] }
+        : { department_id: id(actor.departmentId) }
+      : { department_id: { lt: 0 } };
+
   const handlerLinks = await db.request_type_handlers.findMany({
     where: { user_id: id(actor.id) },
     select: { requestType: { select: { name: true } } },
   });
   const handledTypeNames = handlerLinks.map((link) => link.requestType.name);
 
-  const [openRows, triageRows, activeRows, completedTotal] = await Promise.all([
-    // Department Pool ("Open Requests"): unassigned requests in staff's department
+  const [openRows, triageRows, activeRows, departmentRows, completedTotal] = await Promise.all([
+    // Department Pool ("Available Pool"): unassigned requests in staff's department
     db.documents.findMany({
       where: {
         deleted_at: null,
         origin: { not: ORIGIN_INTERNAL },
         assigned_to: null,
-        ...deptFilter,
+        ...poolDeptFilter,
         status: { in: [DocumentStatus.Pending, DocumentStatus.InProgress] },
       },
       orderBy: { created_at: 'desc' },
@@ -85,15 +93,53 @@ export default async function StaffDashboardPage({
       take: 200,
     }),
 
+    // All active requests in this staff member's department so everyone can see
+    // status, progress, and pick up unassigned/unaccepted requests.
+    db.documents.findMany({
+      where: {
+        deleted_at: null,
+        origin: { not: ORIGIN_INTERNAL },
+        ...deptFilter,
+        status: { in: activeValues() },
+      },
+      orderBy: [{ status_changed_at: 'desc' }, { created_at: 'desc' }],
+      select: REVIEW_SELECT,
+      take: 200,
+    }),
+
     // The whole history, paged by the Completed tab itself; only the count here.
     completedCount(actor),
   ]);
 
-  const [openRequests, triage, active] = await Promise.all([
+  const [openRequests, triage, active, departmentRequests] = await Promise.all([
     collection(openRows, actor),
     collection(triageRows, actor),
     collection(activeRows, actor),
+    collection(departmentRows, actor),
   ]);
+
+  const openTracking = open ? open.trim().toUpperCase() : null;
+  let initialOpen = openTracking
+    ? [...openRequests, ...triage, ...active, ...departmentRequests].find(
+        (row) => row.trackingNumber === openTracking,
+      ) ?? null
+    : null;
+
+  if (openTracking && !initialOpen) {
+    const deepDoc = await db.documents.findFirst({
+      where: {
+        tracking_number: openTracking,
+        deleted_at: null,
+        origin: { not: ORIGIN_INTERNAL },
+        OR: [documentScope(actor), { status: DocumentStatus.Completed }],
+      },
+      select: REVIEW_SELECT,
+    });
+
+    if (deepDoc) {
+      [initialOpen] = await collection([deepDoc], actor);
+    }
+  }
 
   // Requests sent back by the supervisor for revision
   const returned = active.filter(
@@ -119,6 +165,7 @@ export default async function StaffDashboardPage({
   const activeTab =
     normalizedTab === 'pool' ||
     normalizedTab === 'active' ||
+    normalizedTab === 'department' ||
     normalizedTab === 'returned' ||
     normalizedTab === 'triage' ||
     normalizedTab === 'completed'
@@ -129,7 +176,9 @@ export default async function StaffDashboardPage({
           ? 'active'
           : openRequests.length > 0
             ? 'pool'
-            : 'active';
+            : departmentRequests.length > 0
+              ? 'department'
+              : 'pool';
 
   return (
     <AuthenticatedPage title="Requests">
@@ -139,10 +188,12 @@ export default async function StaffDashboardPage({
         openRequests={openRequests}
         triage={triage}
         active={active}
+        departmentRequests={departmentRequests}
         returned={returned}
         completedCount={completedTotal}
-        activeTab={activeTab as 'pool' | 'active' | 'returned' | 'triage' | 'completed'}
-        openTracking={open ?? null}
+        activeTab={activeTab as 'pool' | 'active' | 'department' | 'returned' | 'triage' | 'completed'}
+        openTracking={openTracking}
+        initialOpen={initialOpen}
       />
     </AuthenticatedPage>
   );

@@ -426,7 +426,14 @@ export async function profile(userId: number, viewer: Actor, tab: string) {
       isOwn && canViewUnclaimedQueue(viewer)
         ? (
             await db.documents.findMany({
-              where: { assigned_to: null, status: { in: ['pending', 'in_progress', 'in_review', 'approved'] }, deleted_at: null },
+              where: {
+                assigned_to: null,
+                status: { in: ['pending', 'in_progress', 'in_review', 'approved'] },
+                deleted_at: null,
+                ...(!viewer.can('manage system') && viewer.departmentId !== null
+                  ? { OR: [{ department_id: id(viewer.departmentId) }, { department_id: null }] }
+                  : {}),
+              },
               orderBy: { created_at: 'desc' },
               take: 10,
               select: DOC_SELECT,

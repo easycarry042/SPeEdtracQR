@@ -37,6 +37,7 @@ export function DashboardQueues({
   activeTab,
   search,
   openTracking,
+  initialOpen = null,
   officeName,
   spansDepartments = false,
 }: {
@@ -48,6 +49,7 @@ export function DashboardQueues({
   activeTab: Tab;
   search: string;
   openTracking: string | null;
+  initialOpen?: ReviewRow | null;
   officeName: string | null;
   spansDepartments?: boolean;
 }) {
@@ -126,14 +128,15 @@ export function DashboardQueues({
       return;
     }
 
-    const found = [...pending, ...active, ...clearance, ...completed].find(
-      (row) => row.trackingNumber === openTracking,
-    );
+    const found =
+      [...pending, ...active, ...clearance, ...completed].find(
+        (row) => row.trackingNumber === openTracking,
+      ) ?? (initialOpen?.trackingNumber === openTracking ? initialOpen : undefined);
 
     if (found) {
       setOpen(found);
     }
-  }, [openTracking, pending, active, clearance, completed]);
+  }, [openTracking, pending, active, clearance, completed, initialOpen]);
 
   // Keep the open row's data fresh after an action re-renders the server page,
   // so the modal shows the new stage instead of the one it opened with.

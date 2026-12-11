@@ -102,6 +102,7 @@ export type ReviewRow = {
   status: string;
   statusLabel: string;
   needsTriage: boolean;
+  isMine: boolean;
   canAdvance: boolean;
   hasWorkEvidence: boolean;
   assignedTo: number | null;
@@ -259,6 +260,7 @@ export const REVIEW_SELECT = {
   supervisor_notes: true,
   assigned_to: true,
   accepted_at: true,
+  department_id: true,
   created_at: true,
   // Not read by the modal, but the SLA anchor every queue needs for its
   // at-risk ordering — selecting it here keeps that one query, not two.
@@ -295,6 +297,7 @@ type ReviewSource = {
   supervisor_notes: string | null;
   assigned_to: bigint | null;
   accepted_at: Date | null;
+  department_id?: bigint | null;
   created_at: Date | null;
   status_changed_at: Date | null;
   updated_at: Date | null;
@@ -450,19 +453,30 @@ export async function collection(
 
 /** Who may post on a request's citizen thread. */
 export function canPostOn(
-  document: { assigned_to: bigint | null },
+  document: { assigned_to: bigint | null; department_id?: bigint | null },
   actor: Actor | null,
 ): boolean {
   if (!actor) {
     return false;
   }
 
+  if (actor.can('manage system')) {
+    return true;
+  }
+
+  if (actor.can('assign documents')) {
+    const docDept =
+      document.department_id === undefined || document.department_id === null
+        ? null
+        : toId(document.department_id);
+
+    return actor.departmentId === null || docDept === null || docDept === actor.departmentId;
+  }
+
   return (
-    actor.can('manage system') ||
-    actor.can('assign documents') ||
-    (actor.can('advance documents') &&
-      document.assigned_to !== null &&
-      toId(document.assigned_to) === actor.id)
+    actor.can('advance documents') &&
+    document.assigned_to !== null &&
+    toId(document.assigned_to) === actor.id
   );
 }
 
@@ -601,6 +615,7 @@ export async function forModal(
     status: document.status,
     statusLabel: statusLabel(stage),
     needsTriage: needsTriage(document),
+    isMine: actor !== null && assignedTo !== null && assignedTo === actor.id,
     // Whether the viewing user can actually drive this document's status
     // forward — lets the cockpit disable the controls instead of rendering an
     // action the server will then refuse.

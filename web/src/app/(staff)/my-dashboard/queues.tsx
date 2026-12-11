@@ -16,7 +16,7 @@ import {
 import { useCompletedHistory } from '@/components/review/use-completed-history';
 import { claimDocument } from '@/app/actions/document';
 
-type Tab = 'pool' | 'active' | 'returned' | 'triage' | 'completed';
+type Tab = 'pool' | 'active' | 'department' | 'returned' | 'triage' | 'completed';
 
 const PER_PAGE = 10;
 
@@ -25,24 +25,29 @@ const PER_PAGE = 10;
  *
  * "Available Pool" displays unassigned requests for their office with one-click "Claim" actions.
  * "My Active" displays requests they are currently handling.
+ * "Department Requests" shows all active requests across the department so everyone can see status.
  * "Returned for Revision" highlights requests sent back by the supervisor with notes.
  */
 export function StaffQueues({
   openRequests,
   triage,
   active,
+  departmentRequests,
   returned,
   completedCount,
   activeTab,
   openTracking,
+  initialOpen = null,
 }: {
   openRequests: ReviewRow[];
   triage: ReviewRow[];
   active: ReviewRow[];
+  departmentRequests: ReviewRow[];
   returned: ReviewRow[];
   completedCount: number;
   activeTab: Tab;
   openTracking: string | null;
+  initialOpen?: ReviewRow | null;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -66,11 +71,11 @@ export function StaffQueues({
 
   const allLocal = useMemo(() => {
     const map = new Map<number, ReviewRow>();
-    for (const row of [...openRequests, ...myAll]) {
+    for (const row of [...openRequests, ...myAll, ...departmentRequests]) {
       map.set(row.id, row);
     }
     return Array.from(map.values());
-  }, [openRequests, myAll]);
+  }, [openRequests, myAll, departmentRequests]);
 
   const typeOptions = useMemo(() => {
     const source = tab === 'completed' ? completed : allLocal;
@@ -85,9 +90,11 @@ export function StaffQueues({
           ? triage
           : tab === 'returned'
             ? returned
-            : tab === 'active'
-              ? myAll
-              : completed;
+            : tab === 'department'
+              ? departmentRequests
+              : tab === 'active'
+                ? myAll
+                : completed;
     const needle = query.trim().toLowerCase();
 
     return base.filter((r) => {
@@ -100,11 +107,11 @@ export function StaffQueues({
       if (!needle) {
         return true;
       }
-      return [r.citizenName, r.trackingNumber, r.documentType].some((field) =>
+      return [r.citizenName, r.trackingNumber, r.documentType, r.assignedStaff].some((field) =>
         (field ?? '').toLowerCase().includes(needle),
       );
     });
-  }, [tab, openRequests, triage, returned, myAll, completed, filter, query]);
+  }, [tab, openRequests, triage, returned, departmentRequests, myAll, completed, filter, query]);
 
   const pageCount =
     tab === 'completed'
@@ -123,14 +130,15 @@ export function StaffQueues({
       return;
     }
 
-    const found = [...openRequests, ...triage, ...active, ...completed].find(
-      (row) => row.trackingNumber === openTracking,
-    );
+    const found =
+      [...openRequests, ...triage, ...active, ...departmentRequests, ...completed].find(
+        (row) => row.trackingNumber === openTracking,
+      ) ?? (initialOpen?.trackingNumber === openTracking ? initialOpen : undefined);
 
     if (found) {
       setOpen(found);
     }
-  }, [openTracking, openRequests, triage, active, completed]);
+  }, [openTracking, openRequests, triage, active, departmentRequests, completed, initialOpen]);
 
   // Keep the open row fresh after an action re-renders the page beneath it.
   useEffect(() => {
@@ -138,12 +146,14 @@ export function StaffQueues({
       return;
     }
 
-    const refreshed = [...openRequests, ...triage, ...active, ...completed].find((row) => row.id === open.id);
+    const refreshed = [...openRequests, ...triage, ...active, ...departmentRequests, ...completed].find(
+      (row) => row.id === open.id,
+    );
 
     if (refreshed && refreshed !== open) {
       setOpen(refreshed);
     }
-  }, [openRequests, triage, active, completed, open]);
+  }, [openRequests, triage, active, departmentRequests, completed, open]);
 
   const handleClaim = async (row: ReviewRow) => {
     if (claimingId) return;
@@ -171,6 +181,7 @@ export function StaffQueues({
             [
               ['pool', 'Available Pool', openRequests.length],
               ['active', 'My Active', myAll.length],
+              ['department', 'Department Requests', departmentRequests.length],
               ['returned', 'Returned for Revision', returned.length],
               ['triage', 'To Accept', triage.length],
               ['completed', 'Completed', completedCount],
@@ -245,9 +256,9 @@ export function StaffQueues({
         <RequestTable
           rows={pageItems}
           onOpen={setOpen}
-          onClaim={tab === 'pool' ? handleClaim : undefined}
-          showAssignee={false}
-          showStatusPill={tab === 'active' || tab === 'returned'}
+          onClaim={tab === 'pool' || tab === 'department' ? handleClaim : undefined}
+          showAssignee={tab === 'department' || tab === 'completed' || tab === 'triage'}
+          showStatusPill={tab === 'active' || tab === 'returned' || tab === 'department'}
           dateHeading={tab === 'completed' ? 'Completed' : 'Date'}
           actionLabel={
             tab === 'pool'
@@ -266,13 +277,15 @@ export function StaffQueues({
                 ? 'No requests match'
                 : tab === 'pool'
                   ? 'No unassigned requests in available pool'
-                  : tab === 'returned'
-                    ? 'No requests returned for revision'
-                    : tab === 'triage'
-                      ? 'Nothing waiting on you'
-                      : tab === 'active'
-                        ? 'No active requests in progress'
-                        : 'Nothing completed yet'
+                  : tab === 'department'
+                    ? 'No active requests in your department'
+                    : tab === 'returned'
+                      ? 'No requests returned for revision'
+                      : tab === 'triage'
+                        ? 'Nothing waiting on you'
+                        : tab === 'active'
+                          ? 'No active requests in progress'
+                          : 'Nothing completed yet'
           }
           emptyBody={
             tab === 'completed' && history.failed
@@ -281,13 +294,15 @@ export function StaffQueues({
                 ? 'Try another search, or loosen the filter.'
                 : tab === 'pool'
                   ? 'New unassigned requests in your office will appear here with one-click Claim actions.'
-                  : tab === 'returned'
-                    ? 'Requests sent back by your supervisor with revision notes will appear here.'
-                    : tab === 'triage'
-                      ? 'New assignments appear here. Accepting one is what lets it move past Pending.'
-                      : tab === 'active'
-                        ? 'Accept an assignment or claim an open request to start work on it.'
-                        : 'Requests you finish land here.'
+                  : tab === 'department'
+                    ? 'Active requests across your department will appear here so all staff can track their status.'
+                    : tab === 'returned'
+                      ? 'Requests sent back by your supervisor with revision notes will appear here.'
+                      : tab === 'triage'
+                        ? 'New assignments appear here. Accepting one is what lets it move past Pending.'
+                        : tab === 'active'
+                          ? 'Accept an assignment or claim an open request to start work on it.'
+                          : 'Completed requests in your department appear here.'
           }
         />
 

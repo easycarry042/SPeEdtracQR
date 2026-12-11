@@ -41,6 +41,7 @@ export async function postMessage(documentId: number, body: string): Promise<Mes
       id: true,
       tracking_number: true,
       assigned_to: true,
+      department_id: true,
       citizen_name: true,
       citizen_email: true,
       notify_citizen: true,

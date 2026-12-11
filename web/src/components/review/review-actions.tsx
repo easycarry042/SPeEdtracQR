@@ -363,7 +363,7 @@ export function ReviewActions({
       ) : null}
 
       {/* ── Staff triage: this assignment is awaiting a decision ────────── */}
-      {mode === 'staff' && row.needsTriage ? (
+      {mode === 'staff' && row.needsTriage && row.isMine ? (
         <section className="dm-panel-strong space-y-2 text-[length:var(--fs-small)] text-ink">
           <p className="font-bold text-green-deep">Review this assignment before deciding.</p>
           <p>
@@ -406,8 +406,51 @@ export function ReviewActions({
         </section>
       ) : null}
 
+      {/* ── Staff colleague pick-up: assigned but not yet accepted ── */}
+      {mode === 'staff' && row.needsTriage && !row.isMine ? (
+        <section className="dm-panel-strong space-y-2 text-[length:var(--fs-small)] text-ink">
+          <p className="font-bold text-green-deep">Awaiting Acceptance</p>
+          <p>
+            Assigned to <strong className="text-green-deep">{row.assignedStaff || 'a colleague'}</strong>, who has not started yet. You can pick this request up and process it on your own.
+          </p>
+          <div className="gate-actions pt-1">
+            <button
+              type="button"
+              className="cr-btn cr-btn-primary"
+              disabled={pending}
+              onClick={() =>
+                void run(() => acceptAssignment(row.id), false, {
+                  title: 'Pick up this request?',
+                  message: 'It becomes yours and moves to Ongoing.',
+                  confirmLabel: 'Pick up & Start',
+                })
+              }
+            >
+              {pending ? 'Picking up…' : 'Pick up & Start Processing'}
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      {/* ── Staff colleague read-only status notice ── */}
+      {mode === 'staff' && row.assignedTo && !row.needsTriage && !row.isMine && !isTerminal ? (
+        <section className="dm-panel-strong space-y-2 text-base text-ink">
+          <div className="flex items-center gap-2">
+            <span className="pill p-muted text-sm">{row.statusLabel}</span>
+            <p className="font-bold text-green-deep">
+              {row.status === DocumentStatus.InReview ? 'Awaiting Supervisor Review' : 'Handled by Department Colleague'}
+            </p>
+          </div>
+          <p className="text-sm text-ink-soft">
+            {row.status === DocumentStatus.InReview
+              ? `Submitted by ${row.assignedStaff || 'a colleague'} for supervisor sign-off.`
+              : `Currently being processed by ${row.assignedStaff || 'a colleague'}.`}
+          </p>
+        </section>
+      ) : null}
+
       {/* ── Staff clearance pending notice ── */}
-      {mode === 'staff' && row.status === DocumentStatus.InReview ? (
+      {mode === 'staff' && row.isMine && row.status === DocumentStatus.InReview ? (
         <section className="dm-panel-strong space-y-2 text-base text-ink">
           <div className="flex items-center gap-2">
             <span className="pill p-brass text-sm">Review & Sign-Off</span>
@@ -473,6 +516,14 @@ export function ReviewActions({
                     onClick={() => setDialog('return')}
                   >
                     Return for Submission
+                  </button>
+                  <button
+                    type="button"
+                    className="cr-btn"
+                    disabled={pending}
+                    onClick={() => setDialog('release_pool')}
+                  >
+                    Release to Pool
                   </button>
                 </>
               ) : row.status === DocumentStatus.Returned ? (

@@ -66,18 +66,32 @@ async function homeBadge(actor: Actor): Promise<number> {
     });
   }
 
-  // Assigned to staff: not yet accepted or returned for revision.
+  // Staff: open requests in their department pool to pick up, plus assignments
+  // assigned to them awaiting acceptance or returned for revision.
+  const poolScope =
+    actor.departmentId !== null
+      ? [
+          {
+            assigned_to: null,
+            status: DocumentStatus.Pending,
+            OR: [{ department_id: id(actor.departmentId) }, { department_id: null }],
+          },
+        ]
+      : [];
+
   return db.documents.count({
     where: {
       ...citizenFacing,
       deleted_at: null,
-      assigned_to: id(actor.id),
       OR: [
+        ...poolScope,
         {
+          assigned_to: id(actor.id),
           accepted_at: null,
           status: { in: [DocumentStatus.Pending, DocumentStatus.InProgress] },
         },
         {
+          assigned_to: id(actor.id),
           status: DocumentStatus.Returned,
         },
       ],

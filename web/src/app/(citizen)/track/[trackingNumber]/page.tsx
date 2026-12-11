@@ -26,7 +26,7 @@ import { isInternal, statusOf } from '@/lib/domain/document';
 import { maskEmail, maskPhone } from '@/lib/domain/contact-mask';
 import { predict } from '@/lib/domain/completion-predictor';
 import { url as sealUrl } from '@/lib/domain/document-seal';
-import { ORIGIN_INTERNAL } from '@/lib/domain/scope';
+import { ORIGIN_INTERNAL, canViewAll } from '@/lib/domain/scope';
 
 export async function generateMetadata({
   params,
@@ -126,7 +126,12 @@ export default async function TrackShowPage({
     redirect(routes.adminRequestsIndex({ open: document.tracking_number }));
   }
 
-  // Staff who are not super admins read the request on the staff surfaces.
+  // A supervisor reads requests on the Supervisor dashboard, opened on this one.
+  if (!citizenView && canViewAll(actor)) {
+    redirect(routes.dashboard({ open: document.tracking_number }));
+  }
+
+  // Staff read requests on the staff surfaces.
   if (!citizenView) {
     redirect(routes.staffDashboard({ open: document.tracking_number }));
   }
