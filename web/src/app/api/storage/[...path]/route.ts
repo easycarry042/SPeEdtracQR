@@ -1,13 +1,14 @@
-import { NextResponse, type NextRequest } from 'next/server';
-import { publicObjectUrl, readPublic } from '@/lib/storage';
+import { type NextRequest } from 'next/server';
+import { readPublic } from '@/lib/storage';
 
 /**
  * The public disk, at the URLs Laravel served it from (`/storage/qrcodes/…`,
  * rewritten here by next.config). Printed receipts and old emails carry those
  * links, so they must keep working.
  *
- * With Supabase the file is in the `public` bucket and the browser is sent
- * straight there; on the local disk it is streamed from `web/storage/app/public`.
+ * With Supabase the file is in the `public` bucket and is streamed through
+ * this route (never a 302 to the bucket URL); on the local disk it is
+ * streamed from `web/storage/app/public`.
  * Only the public disk is reachable — uploads live on the private one and go
  * through the attachment route's office check.
  */
@@ -39,22 +40,10 @@ export async function GET(
   const relative = segments.join('/');
   const searchParams = new URL(request.url, 'http://localhost').searchParams;
   const forceDownload = searchParams.get('download') === '1';
-  const forceInline = searchParams.get('inline') === '1';
   const forceRegenerate = searchParams.get('regenerate') === '1';
 
-  // Only redirect straight to Supabase public URLs when neither forced
-  // attachment download, same-origin inline fetch, nor regeneration is requested.
-  if (!forceDownload && !forceInline && !forceRegenerate) {
-    const remote = publicObjectUrl(relative);
-
-    if (remote) {
-      return NextResponse.redirect(remote, {
-        status: 302,
-        headers: { 'Cache-Control': 'public, max-age=300' },
-      });
-    }
-  }
-
+  // Always stream from this origin. A 302 to the Supabase public bucket would
+  // put the file on a host that answers `Access-Control-Allow-Origin: *`.
   let contents = forceRegenerate ? null : await readPublic(relative);
 
   // Fallback for valid SPD-/INT- QR stickers if missing on disk/storage or

@@ -1,8 +1,7 @@
-/* Zain carries every title and heading; Nunito carries body copy. Imported
-   here (not per-layout) so every Vite-built page gets both faces.
+/* Zain carries every title and heading; Nunito carries body copy.
    Geist / Geist Mono are the Vercel pilot's faces — used only inside
-   `.gs-root` (the staff profile), never by the Civic Record surfaces. */
-@import url('https://fonts.googleapis.com/css2?family=Zain:wght@300;400;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap');
+   `.gs-root` (the staff profile). All four are self-hosted via `next/font`
+   (`lib/fonts.ts`) so the pages never fetch fonts.googleapis.com. */
 
 @tailwind base;
 @tailwind components;
@@ -3916,7 +3915,7 @@ button.dm-thumb:hover { border-color: var(--green); }
    button as the sign-in form. ─────────────────────────────────────────── */
 .auth-heading {
     margin: 0;
-    font-family: Zain, Nunito, ui-sans-serif, system-ui, sans-serif;
+    font-family: var(--font-zain), var(--font-nunito), ui-sans-serif, system-ui, sans-serif;
     font-size: 34px;
     font-weight: 800;
     line-height: 1.1;
@@ -4108,7 +4107,7 @@ button.dm-thumb:hover { border-color: var(--green); }
     /* Two layers: ambient spread + a tighter direct shadow. */
     --gs-shadow: 0 1px 2px rgba(0, 0, 0, .04), 0 4px 12px rgba(0, 0, 0, .04);
 
-    font-family: Geist, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+    font-family: var(--font-geist), ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
     font-size: 14px;
     line-height: 1.5;
     color: var(--gs-body);
@@ -4137,7 +4136,7 @@ button.dm-thumb:hover { border-color: var(--green); }
 .gs-num { font-variant-numeric: tabular-nums; }
 
 .gs-mono {
-    font-family: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
     font-variant-numeric: tabular-nums;
 }
 
@@ -4285,7 +4284,7 @@ a.gs-row.is-late:hover { background: #fff1f1; }
     display: inline-block; padding: 1px 6px;
     border: 1px solid var(--gs-border); border-radius: 4px;
     background: var(--gs-bg-subtle);
-    font-family: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 12px; color: var(--gs-body);
 }
 

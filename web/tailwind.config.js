@@ -56,8 +56,8 @@ export default {
             fontFamily: {
                 // Nunito is the default for all body copy; Zain (`font-display`)
                 // is the title/heading face, applied to h1–h6 in the base layer.
-                sans: ['Nunito', ...defaultTheme.fontFamily.sans],
-                display: ['Zain', 'Nunito', ...defaultTheme.fontFamily.sans],
+                sans: ['var(--font-nunito)', 'Nunito', ...defaultTheme.fontFamily.sans],
+                display: ['var(--font-zain)', 'var(--font-nunito)', 'Zain', 'Nunito', ...defaultTheme.fontFamily.sans],
             },
             // `h-ctl` — the one height every inline control (search input,
             // filter select, button) is sized to, shared with the .field /

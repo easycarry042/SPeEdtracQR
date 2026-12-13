@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import Script from 'next/script';
 import { app } from '@/lib/config';
+import { bodyFontClass, fontVariables } from '@/lib/fonts';
 import { NavProgress } from '@/components/nav-progress';
 import './globals.css';
 
@@ -26,8 +27,8 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
-      <body className="bg-[var(--page-wash-base)] font-sans text-ink antialiased">
+    <html lang="en" className={fontVariables}>
+      <body className={`${bodyFontClass} bg-[var(--page-wash-base)] font-sans text-ink antialiased`}>
         {/* Keyboard users land here first — the Blade shell carried the same. */}
         <a href="#main" className="skip-link">
           Skip to content
@@ -40,10 +41,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             never blocks first paint or touches the server-rendered markup.
             Themed and, inside the signed-in shell, tucked away in globals.css. */}
         {app.accessibilityWidget ? (
-          <Script
-            src="https://cdn.jsdelivr.net/npm/sienna-accessibility@2.2.333/dist/sienna-accessibility.umd.js"
-            strategy="afterInteractive"
-          />
+          <Script src="/vendor/sienna-accessibility.umd.js" strategy="afterInteractive" />
         ) : null}
       </body>
     </html>

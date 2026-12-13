@@ -30,16 +30,17 @@ beforeEach(() => {
 });
 
 describe('GET /storage/*', () => {
-  it('sends the browser to the Supabase public bucket', async () => {
+  it('streams on this origin even when Supabase has a public URL', async () => {
     publicObjectUrl.mockReturnValue('https://x.supabase.co/storage/v1/object/public/public/qrcodes/a.png');
+    readPublic.mockResolvedValue(Buffer.from('png'));
 
     const response = await get('qrcodes', 'a.png');
 
-    expect(response.status).toBe(302);
-    expect(response.headers.get('location')).toBe(
-      'https://x.supabase.co/storage/v1/object/public/public/qrcodes/a.png',
-    );
-    expect(publicObjectUrl).toHaveBeenCalledWith('qrcodes/a.png');
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('image/png');
+    expect(response.headers.get('location')).toBeNull();
+    expect(publicObjectUrl).not.toHaveBeenCalled();
+    expect(readPublic).toHaveBeenCalledWith('qrcodes/a.png');
   });
 
   it('streams the file from the local disk with its type', async () => {

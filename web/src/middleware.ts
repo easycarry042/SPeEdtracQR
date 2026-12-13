@@ -83,6 +83,9 @@ export async function middleware(request: NextRequest) {
   }
 
   const response = NextResponse.next();
+  // This app is same-origin only. Never echo a request Origin as ACAO.
+  response.headers.delete('Access-Control-Allow-Origin');
+  response.headers.delete('Access-Control-Allow-Credentials');
 
   // Starting a new request forgets the previous receipt, so the next person at a
   // shared counter terminal never finds it waiting for them. Laravel did this in

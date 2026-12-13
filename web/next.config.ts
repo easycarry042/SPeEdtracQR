@@ -1,17 +1,11 @@
 import type { NextConfig } from 'next';
+import { securityHeaders } from './src/lib/security-headers';
 
 /**
- * Security headers mirror the Laravel `SecurityHeaders` middleware, and the
+ * Security headers include the Laravel `SecurityHeaders` set plus CSP, and the
  * `no-store` Cache-Control that `PreventBackHistory` applied to authenticated
  * pages (SecurityHeadersTest / PreventBackHistoryTest guarded both).
  */
-const securityHeaders = [
-  { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
-  { key: 'X-Content-Type-Options', value: 'nosniff' },
-  { key: 'Referrer-Policy', value: 'same-origin' },
-  { key: 'X-XSS-Protection', value: '0' },
-  { key: 'Permissions-Policy', value: 'camera=(self), geolocation=(), microphone=()' },
-];
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,

@@ -15,7 +15,7 @@
 .auth-page {
     margin: 0;
     min-height: calc(100vh / var(--ui-zoom));
-    font-family: Nunito, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+    font-family: var(--font-nunito), ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
     color: var(--ink);
     /* Plain, quiet canvas — no glows behind the card. */
     background: #f5f8f6;
@@ -174,13 +174,13 @@ main.auth-main {
 
 .brand-title {
     margin: 18px 0 0;
-    font-family: Zain, Nunito, ui-sans-serif, system-ui, sans-serif;
+    font-family: var(--font-zain), var(--font-nunito), ui-sans-serif, system-ui, sans-serif;
     font-size: 40px;
     font-weight: 800;
     line-height: 1;
     color: #fff;
 }
-.brand-title span { font-family: Nunito, ui-sans-serif, system-ui, sans-serif; font-weight: 500; color: #b7e4c4; }
+.brand-title span { font-family: var(--font-nunito), ui-sans-serif, system-ui, sans-serif; font-weight: 500; color: #b7e4c4; }
 .brand-subtitle { margin: 12px 0 0; font-size: 15px; line-height: 1.5; color: rgba(234, 246, 238, .8); }
 
 .auth-foot { margin: 0; text-align: center; font-size: 13px; color: rgba(234, 246, 238, .6); }
@@ -194,7 +194,7 @@ main.auth-main {
 }
 .auth-heading {
     margin: 0;
-    font-family: Zain, Nunito, ui-sans-serif, system-ui, sans-serif;
+    font-family: var(--font-zain), var(--font-nunito), ui-sans-serif, system-ui, sans-serif;
     font-size: 34px;
     font-weight: 800;
     line-height: 1.1;
