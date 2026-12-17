@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { db, id, toId } from '@/lib/db';
-import { now } from '@/lib/time';
+import { addHours, now } from '@/lib/time';
 import { KIND_EQUIPMENT } from '@/lib/domain/resource-kinds';
 
 /**
@@ -368,8 +368,28 @@ export async function unitsOnHand(resource: ResourceCore): Promise<number> {
   return Math.max(0, serviceableUnits(resource) - (await unitsOnLoan(resource.id)));
 }
 
+/** How long an unapproved booking keeps its slot from others. */
+export const PENDING_HOLD_HOURS = 48;
+
 /**
- * Non-cancelled bookings on this resource that overlap the given window.
+ * Bookings that keep a facility's slot closed on the public form: approved
+ * ones, and pending ones filed in the last 48 hours. After that the request
+ * still stands, but others may ask for the slot and the first approval wins
+ * (`approvedConflicts`). Without the limit, a handful of junk requests could
+ * close a venue for months. Deleted and held requests keep nothing.
+ */
+export function holdsSlot(at: Date = now()): Prisma.bookingsWhereInput {
+  return {
+    document: { is: { deleted_at: null, quarantined_at: null } },
+    OR: [
+      { status: BOOKING_STATUS.Approved },
+      { status: BOOKING_STATUS.Pending, created_at: { gte: addHours(at, -PENDING_HOLD_HOURS) } },
+    ],
+  };
+}
+
+/**
+ * Bookings holding this resource's slot (`holdsSlot`) in the given window.
  * Overlap: `existing.starts_at < ends AND existing.ends_at > starts`.
  *
  * `client` lets a transaction run the check (see `lockResourceBookings`).
@@ -384,7 +404,7 @@ export async function conflicts(
   const rows = await client.bookings.findMany({
     where: {
       resource_id: id(resourceId),
-      status: { not: BOOKING_STATUS.Cancelled },
+      AND: [holdsSlot()],
       starts_at: { lt: ends },
       ends_at: { gt: starts },
       // A reservation marked done early no longer holds the rest of its slot.

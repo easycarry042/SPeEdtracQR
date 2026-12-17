@@ -15,9 +15,13 @@ export const ORIGIN_INTERNAL = 'internal';
  * Laravel also tolerated a NULL origin for rows predating the column; the
  * column is NOT NULL with a default in the live schema, so that branch is
  * unreachable and is left out here.
+ *
+ * A request held in "Incoming / Unverified" (`quarantine.ts`) is left out too:
+ * until staff accept it, it belongs in no queue, count or report.
  */
 export const citizenFacing: Prisma.documentsWhereInput = {
   origin: { not: ORIGIN_INTERNAL },
+  quarantined_at: null,
 };
 
 /** Office-to-office requests only. */

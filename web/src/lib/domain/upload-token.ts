@@ -1,6 +1,8 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import * as uploadRules from '@/lib/domain/upload-rules';
+import { checkFileQuality } from '@/lib/domain/file-quality';
 import { verifyFileSignature } from '@/lib/domain/file-signatures';
+import { hit } from '@/lib/rate-limit';
 
 /**
  * Signed upload receipts for direct-to-Supabase browser uploads.
@@ -155,11 +157,21 @@ export async function consumeDirectUpload(
     uploadRules.check(
       { name: verified.filename, size: bytes.byteLength },
       { required: true, allowed: SCOPE_CONFIG[expectedScope].allowed },
-    ) ?? verifyFileSignature(bytes, verified.filename);
+    ) ??
+    verifyFileSignature(bytes, verified.filename) ??
+    (expectedScope === 'citizen-requirement' ? await checkFileQuality(bytes, verified.filename) : null);
 
   if (problem) {
     await deletePrivate(verified.path).catch(() => {});
     return { ok: false, error: problem };
+  }
+
+  // One receipt, one use: the same upload must not be attached to a second
+  // request. Counted for longer than the receipt itself lives.
+  const key = createHash('sha256').update(verified.path).digest('hex');
+
+  if (!(await hit(`uploadReceipt:${key}`, { max: 1, perSeconds: (2 * TOKEN_TTL_MS) / 1000 }))) {
+    return { ok: false, error: 'That uploaded file was already used. Please choose the file again.' };
   }
 
   return { ok: true, path: verified.path };

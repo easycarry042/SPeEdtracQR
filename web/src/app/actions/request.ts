@@ -7,23 +7,21 @@ import { throttle } from '@/lib/rate-limit';
 import { DocumentStatus } from '@/lib/domain/document-status';
 import { ORIGIN_EXTERNAL } from '@/lib/domain/scope';
 import * as contactNumber from '@/lib/domain/contact-number';
+import { emailCheckRequired, isEmailVerified } from '@/lib/domain/email-verification';
+import { checkFileQuality } from '@/lib/domain/file-quality';
 import { checkFileSignature } from '@/lib/domain/file-signatures';
+import { recentDuplicate, spendDailyAllowance } from '@/lib/domain/filing-limits';
+import { announceNewRequest } from '@/lib/domain/new-request-notice';
 import * as uploadRules from '@/lib/domain/upload-rules';
 import { consumeDirectUpload } from '@/lib/domain/upload-token';
 import * as qr from '@/lib/domain/qr-service';
 import * as receipt from '@/lib/domain/citizen-receipt';
 import * as lending from '@/lib/domain/lending';
 import * as submission from '@/lib/domain/request-submission';
-import { departmentTriagers } from '@/lib/domain/triagers';
-import { notifyMany } from '@/lib/domain/notifications';
-import { usersWithPermission } from '@/lib/auth/rbac';
 import { logOnDocument } from '@/lib/activity';
 import { queueMail } from '@/lib/mail/send';
 import { ticketSubmittedMail } from '@/lib/mail/ticket-submitted';
-import { citizenTrackingUrl } from '@/lib/domain/document';
 import { now, parseNaive } from '@/lib/time';
-import { tracking } from '@/lib/config';
-import { routes } from '@/lib/routes';
 
 /**
  * Citizen self-service ticket creation (no account).
@@ -32,9 +30,10 @@ import { routes } from '@/lib/routes';
  * honeypot, validated and size/type-restricted uploads stored on the PRIVATE
  * disk, RA 10173 consent.
  *
- * Laravel's route throttle (`throttle:8,1`) has no direct equivalent here; the
- * honeypot stays, and rate limiting belongs at the edge (see the deploy notes)
- * rather than being faked in-process where a restart resets it.
+ * Screening, in order: the emailed code (`email-verification.ts`), the 24-hour
+ * duplicate prompt, the required files, then the daily allowance
+ * (`filing-limits.ts`). A duplicate the citizen files anyway is saved but held
+ * in "Incoming / Unverified" (`quarantine.ts`).
  */
 export type SubmitResult = {
   ok: false;
@@ -42,6 +41,8 @@ export type SubmitResult = {
   errors: Record<string, string>;
   /** Echoed back so the form can repopulate, as `withInput` did. */
   values: Record<string, string>;
+  /** They filed this type in the last 24 hours. The number is given only once the email is proven theirs. */
+  duplicate?: { trackingNumber: string | null };
 };
 
 const text = (form: FormData, key: string): string => String(form.get(key) ?? '').trim();
@@ -95,6 +96,14 @@ export async function submitRequest(form: FormData): Promise<SubmitResult> {
   // The answer to the request type's one extra question (Venue, Size…).
   const details = text(form, 'details');
 
+  if (purpose.length > 255) {
+    return fail({ purpose: 'Keep the specifications or purpose to 255 characters.' }, form);
+  }
+
+  if (description.length > 5000) {
+    return fail({ description: 'Keep the description to 5,000 characters.' }, form);
+  }
+
   if (requesterOffice.length > 255) {
     return fail({ requester_office: 'Keep the office or organization to 255 characters.' }, form);
   }
@@ -124,6 +133,12 @@ export async function submitRequest(form: FormData): Promise<SubmitResult> {
     return fail(identityErrors, form);
   }
 
+  const emailProven = emailCheckRequired();
+
+  if (emailProven && !(await isEmailVerified(citizenEmail))) {
+    return fail({ citizen_email: 'Please verify your email address with the code we send you.' }, form);
+  }
+
   // Resolve the selected type up front so reservation requests can be
   // schedule-validated (and facilities conflict-checked) BEFORE anything is
   // created.
@@ -132,15 +147,30 @@ export async function submitRequest(form: FormData): Promise<SubmitResult> {
     include: { request_type_requirements: { orderBy: { sort_order: 'asc' } }, resource: true },
   });
 
-  if (type?.details_label && details === '') {
+  // The page offers only active types; a posted name must be one of them.
+  if (!type || !type.is_active) {
+    return fail({ document_type: 'That request type is not available. Please choose one from the list.' }, form);
+  }
+
+  const duplicateOf = await recentDuplicate(citizenEmail, documentType);
+
+  if (duplicateOf !== null && text(form, 'confirm_duplicate') !== '1') {
+    return {
+      ...fail({ duplicate: 'You already filed this type of request in the last 24 hours.' }, form),
+      // An unproven address could be anyone's, so its tracking number stays out.
+      duplicate: { trackingNumber: emailProven ? duplicateOf : null },
+    };
+  }
+
+  if (type.details_label && details === '') {
     return fail({ details: `Please answer: ${type.details_label}.` }, form);
   }
 
-  if (type?.resource && !type.resource.is_active) {
+  if (type.resource && !type.resource.is_active) {
     return fail({ document_type: `${type.resource.name} is not available to request right now.` }, form);
   }
 
-  const resolved = submission.resolveSchedule(type?.kind ?? '', input, type?.resource ?? null, now());
+  const resolved = submission.resolveSchedule(type.kind, input, type.resource, now());
 
   if ('errors' in resolved) {
     return fail(resolved.errors, form);
@@ -152,7 +182,7 @@ export async function submitRequest(form: FormData): Promise<SubmitResult> {
   // is on it — so this check lives here rather than in the pure resolver. It
   // answers early; the binding check runs again under a lock as the request
   // and its booking are saved (below).
-  const bookable = reservation && type?.kind === submission.KIND_BOOKING && type.resource ? type.resource : null;
+  const bookable = reservation && type.kind === submission.KIND_BOOKING && type.resource ? type.resource : null;
 
   if (reservation && bookable) {
     const clashes = await lending.conflicts(toId(bookable.id), reservation.starts_at, reservation.ends_at);
@@ -167,7 +197,7 @@ export async function submitRequest(form: FormData): Promise<SubmitResult> {
   const uploads = new Map<number, File>();
   const preuploadedPaths = new Map<number, string>();
 
-  for (const requirement of type?.request_type_requirements ?? []) {
+  for (const requirement of type.request_type_requirements) {
     const reqId = toId(requirement.id);
     const receipt = text(form, `requirements_uploaded[${reqId}]`);
 
@@ -183,14 +213,25 @@ export async function submitRequest(form: FormData): Promise<SubmitResult> {
     const entry = form.get(`requirements[${reqId}]`);
 
     if (entry instanceof File && entry.size > 0) {
-      const problem = uploadRules.check(entry) ?? (await checkFileSignature(entry));
+      const problem =
+        uploadRules.check(entry) ??
+        (await checkFileSignature(entry)) ??
+        (await checkFileQuality(new Uint8Array(await entry.arrayBuffer()), entry.name));
 
       if (problem) {
         return fail({ [`requirements.${reqId}`]: problem }, form);
       }
 
       uploads.set(reqId, entry);
+    } else if (requirement.is_mandatory) {
+      return fail({ [`requirements.${reqId}`]: `Please attach: ${requirement.label}.` }, form);
     }
+  }
+
+  const overLimit = await spendDailyAllowance(citizenEmail, hdrs);
+
+  if (overLimit) {
+    return fail({ form: overLimit }, form);
   }
 
   const trackingNumber = await qr.generateTrackingNumber();
@@ -225,14 +266,14 @@ export async function submitRequest(form: FormData): Promise<SubmitResult> {
         tracking_number: trackingNumber,
         document_type: documentType,
         // Auto-route to the request type's handling department. Null if the type has no dept.
-        department_id: type?.department_id ?? null,
+        department_id: type.department_id,
         citizen_name: citizenName,
         citizen_email: citizenEmail,
         citizen_contact: citizenContact,
         purpose: purpose === '' ? null : purpose,
         description: description === '' ? null : description,
         requester_office: requesterOffice === '' ? null : requesterOffice,
-        details: type?.details_label && details !== '' ? details : null,
+        details: type.details_label && details !== '' ? details : null,
         quantity,
         needed_by: neededBy === null ? null : parseNaive(neededBy),
         status: DocumentStatus.Pending,
@@ -249,12 +290,14 @@ export async function submitRequest(form: FormData): Promise<SubmitResult> {
         assigned_by: null,
         assigned_at: null,
         accepted_at: null,
+        quarantined_at: duplicateOf === null ? null : timestamp,
+        quarantine_reason: duplicateOf === null ? null : `Possible duplicate of ${duplicateOf}`,
         created_at: timestamp,
         updated_at: timestamp,
       },
     });
 
-    if (reservation && type?.resource_id) {
+    if (reservation && type.resource_id) {
       // Facility/equipment request: the pending reservation (staff
       // approve/reschedule on the calendar; approval re-checks conflicts).
       await tx.bookings.create({
@@ -318,49 +361,13 @@ export async function submitRequest(form: FormData): Promise<SubmitResult> {
 
   await logOnDocument(documentId, 'Citizen submitted online request');
 
-  // Header-bell ping: notify the department's Supervisors and staff so any
-  // available staff member in the department can pick up the request.
-  const deptId =
-    type?.department_id === null || type?.department_id === undefined
-      ? null
-      : toId(type.department_id);
-
-  const [triagers, deptStaff] = await Promise.all([
-    departmentTriagers(deptId),
-    deptId !== null ? usersWithPermission('accept documents', deptId) : Promise.resolve([]),
-  ]);
-
-  const triagerIds = triagers.map((triager) => triager.id);
-  const triagerSet = new Set(triagerIds);
-  const staffIds = deptStaff.map((member) => member.id).filter((uid) => !triagerSet.has(uid));
-
-  if (triagerIds.length > 0) {
-    await notifyMany(triagerIds, {
-      event: 'new_ticket',
-      title: 'New request in department pool',
-      body: [
-        documentType || 'Document',
-        citizenName || 'no name',
-        'Unassigned (Available Pool)',
-      ].join(' — '),
-      url: citizenTrackingUrl(trackingNumber),
-      tracking_number: trackingNumber,
-    });
-  }
-
-  if (staffIds.length > 0) {
-    await notifyMany(staffIds, {
-      event: 'new_ticket',
-      title: 'New request in department pool',
-      body: [
-        documentType || 'Document',
-        citizenName || 'no name',
-        'Ready to claim in your department pool',
-      ].join(' — '),
-      url: routes.staffDashboard({ tab: 'pool', open: trackingNumber }),
-      tracking_number: trackingNumber,
-    });
-  }
+  await announceNewRequest({
+    trackingNumber,
+    documentType,
+    citizenName,
+    departmentId: type.department_id === null ? null : toId(type.department_id),
+    held: duplicateOf !== null,
+  });
 
   queueMail(
     ticketSubmittedMail({

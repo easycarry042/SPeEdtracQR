@@ -4,7 +4,7 @@ import { db } from '@/lib/db';
 import { formatNaive, forHumans } from '@/lib/time';
 import { citizenTrackingUrl, statusOf } from '@/lib/domain/document';
 import { label as statusLabel } from '@/lib/domain/document-status';
-import { citizenFacing } from '@/lib/domain/scope';
+import { ORIGIN_INTERNAL } from '@/lib/domain/scope';
 
 /**
  * JSON lookup for the public track page.
@@ -46,7 +46,7 @@ export async function GET(request: NextRequest) {
   }
 
   const document = await db.documents.findFirst({
-    where: { tracking_number: tracking, deleted_at: null, ...citizenFacing },
+    where: { tracking_number: tracking, deleted_at: null, origin: { not: ORIGIN_INTERNAL } },
     select: {
       tracking_number: true,
       document_type: true,

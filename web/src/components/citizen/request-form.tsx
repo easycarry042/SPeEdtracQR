@@ -10,6 +10,8 @@ import { ClockTimePickerField } from '@/components/clock-time-picker-field';
 import { addMinutesClamped, timeToMinutes } from '@/lib/client/clock-time';
 import { validateCitizenRequestClient } from '@/lib/client/citizen-request-validation';
 import { uploadFileDirect } from '@/lib/client/direct-upload';
+import { EmailCheck } from '@/components/citizen/email-check';
+import { routes } from '@/lib/routes';
 
 /**
  * The public request form.
@@ -31,15 +33,16 @@ import { uploadFileDirect } from '@/lib/client/direct-upload';
  * disabled through the move to the receipt page and a short pause after a
  * refusal.
  */
-function SubmitButton({ coolingDown }: { coolingDown: boolean }) {
+function SubmitButton({ coolingDown, locked }: { coolingDown: boolean; locked: boolean }) {
   const { pending } = useFormStatus();
 
   return (
     <>
       <button
         type="submit"
-        disabled={pending || coolingDown}
+        disabled={pending || coolingDown || locked}
         aria-busy={pending}
+        aria-describedby={locked ? 'submit_locked' : undefined}
         className="cz-btn cz-btn-primary w-full"
       >
         {pending ? (
@@ -59,6 +62,11 @@ function SubmitButton({ coolingDown }: { coolingDown: boolean }) {
       {pending ? (
         <p className="mt-2 text-center text-[14px] text-[#4b5a50]" role="status">
           This can take a few seconds. Please don’t close or refresh the page.
+        </p>
+      ) : null}
+      {locked ? (
+        <p id="submit_locked" className="mt-2 text-center text-[14px] text-[#4b5a50]">
+          Verify your email address above to unlock this button.
         </p>
       ) : null}
     </>
@@ -137,6 +145,8 @@ export function validateRequirementUploads(
       if (problem) {
         errors[`requirements.${requirement.id}`] = problem;
       }
+    } else if (requirement.mandatory) {
+      errors[`requirements.${requirement.id}`] = `Please attach: ${requirement.label}.`;
     }
   }
 
@@ -179,17 +189,31 @@ export function RequestForm({
   types,
   popularTypes,
   today,
+  emailCheck,
+  turnstileSiteKey,
 }: {
   types: TypeOption[];
   popularTypes: string[];
   /** `Y-m-d` in Manila, so `min` on the date inputs matches the server's "today". */
   today: string;
+  /** Whether the email must be proven with a code before filing. */
+  emailCheck: boolean;
+  turnstileSiteKey: string | null;
 }) {
   const [selected, setSelected] = useState('');
   const [result, setResult] = useState<SubmitResult | null>(null);
   const [clientFieldErrors, setClientFieldErrors] = useState<Record<string, string>>({});
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
   const [consentChecked, setConsentChecked] = useState(false);
+  // React empties file inputs after every attempt, so the chosen files are kept
+  // here and put back into the next one.
+  const [files, setFiles] = useState<Record<number, File>>({});
+  const [email, setEmail] = useState('');
+  const [verifiedEmail, setVerifiedEmail] = useState<string | null>(null);
+  const emailVerified =
+    !emailCheck || (verifiedEmail !== null && verifiedEmail.toLowerCase() === email.trim().toLowerCase());
+  // Set by "File it anyway"; spent by the next attempt.
+  const fileDuplicate = useRef(false);
   // Held for a few seconds after a refusal, so a hurried second press does not
   // send the same request again before the message has been read.
   const [coolingDown, setCoolingDown] = useState(false);
@@ -224,6 +248,14 @@ export function RequestForm({
       return { ...prev, errors: nextErrors };
     });
   }, []);
+
+  const markEmailVerified = useCallback(
+    (address: string) => {
+      setVerifiedEmail(address);
+      clearFieldError('citizen_email');
+    },
+    [clearFieldError],
+  );
 
   const focusFirstInvalidField = useCallback((errorKeys: string[]) => {
     const root = formRef.current;
@@ -286,6 +318,7 @@ export function RequestForm({
         'return_date',
         'needed_by',
       ]);
+      setResult((prev) => (prev?.duplicate ? null : prev));
       if (nextType?.resourceId !== prevType?.resourceId || nextType?.kind !== prevType?.kind) {
         setBookingDate('');
         setStartTime('09:00');
@@ -314,6 +347,21 @@ export function RequestForm({
       return;
     }
 
+    if (fileDuplicate.current) {
+      form.set('confirm_duplicate', '1');
+      fileDuplicate.current = false;
+    }
+
+    for (const requirement of type?.requirements ?? []) {
+      const key = `requirements[${requirement.id}]`;
+      const entry = form.get(key);
+      const kept = files[requirement.id];
+
+      if (kept && !(entry instanceof File && entry.size > 0)) {
+        form.set(key, kept);
+      }
+    }
+
     const fieldErrors = validateCitizenRequestClient(
       form,
       type
@@ -329,6 +377,10 @@ export function RequestForm({
     );
     const uploadErrors = validateRequirementUploads(form, type?.requirements ?? []);
     const combinedErrors = { ...fieldErrors, ...uploadErrors };
+
+    if (!emailVerified && !combinedErrors.citizen_email) {
+      combinedErrors.citizen_email = 'Please verify your email address with the code we send you.';
+    }
 
     if (Object.keys(combinedErrors).length > 0) {
       const uploadMessage =
@@ -375,6 +427,9 @@ export function RequestForm({
       // the button stays disabled until that page has replaced this one.
       const outcome = await submitRequest(form);
       setResult(outcome);
+      if (outcome.errors.citizen_email) {
+        setVerifiedEmail(null); // the 30 minutes ran out
+      }
       requestAnimationFrame(() => focusFirstInvalidField(Object.keys(outcome.errors)));
       release();
     } catch (error) {
@@ -400,7 +455,8 @@ export function RequestForm({
     }
   }
 
-  const errorEntries = Object.entries(errors);
+  // The duplicate prompt is a question with its own panel, not a field to fix.
+  const errorEntries = Object.entries(errors).filter(([key]) => key !== 'duplicate');
   const messages = errorEntries.map(([, message]) => message);
 
   return (
@@ -451,6 +507,40 @@ export function RequestForm({
               <li key={key}>{message}</li>
             ))}
           </ul>
+        </div>
+      ) : null}
+
+      {result?.duplicate ? (
+        <div className="req-note mt-8 px-5 py-4" role="alert">
+          <p className="req-note-title text-[16px]">You already filed this type of request today</p>
+          <p className="req-note-body mt-1 text-[15px] leading-relaxed">
+            {result.duplicate.trackingNumber ? (
+              <>
+                Your tracking number is{' '}
+                <Link
+                  href={routes.trackShow(result.duplicate.trackingNumber)}
+                  className="font-bold underline underline-offset-2"
+                >
+                  {result.duplicate.trackingNumber}
+                </Link>
+                .{' '}
+              </>
+            ) : (
+              <>Its tracking number is in the email we sent you. </>
+            )}
+            If this one is different, you can still file it. Staff will check it first, so it may take longer.
+          </p>
+          <button
+            type="button"
+            className="req-chip mt-3"
+            disabled={coolingDown}
+            onClick={() => {
+              fileDuplicate.current = true;
+              formRef.current?.requestSubmit();
+            }}
+          >
+            This is different — file it anyway
+          </button>
         </div>
       ) : null}
 
@@ -527,14 +617,14 @@ export function RequestForm({
               </div>
             ) : null}
 
-            {/* Requirements for the chosen type. Citizens bring the originals to
-                the counter; attaching a copy is optional. */}
+            {/* Requirements for the chosen type. A copy of each starred one is
+                attached here; the originals are checked at the counter. */}
             {type && type.requirements.length > 0 ? (
               <div className="req-note p-4 sm:p-5">
                 <p className="req-note-title text-[16px]">Requirements for this request</p>
                 <p className="req-note-body mt-1 text-[14px] leading-relaxed sm:text-[15px]">
-                  Please bring the <strong>original</strong> of each to the counter — staff will
-                  verify them. Attaching a copy below is optional.
+                  Attach a clear photo, scan or PDF of each item marked *. Please also bring the{' '}
+                  <strong>original</strong> of each to the counter — staff will verify them.
                 </p>
                 <ul className="mt-3 space-y-3">
                   {type.requirements.map((requirement) => (
@@ -553,6 +643,8 @@ export function RequestForm({
                           const input = event.currentTarget;
                           const file = input.files?.[0];
                           const key = `requirements.${requirement.id}`;
+
+                          setFiles(({ [requirement.id]: _replaced, ...rest }) => rest);
 
                           if (!file || file.size === 0) {
                             clearFieldError([key, 'uploads']);
@@ -577,12 +669,16 @@ export function RequestForm({
                             return;
                           }
 
+                          setFiles((current) => ({ ...current, [requirement.id]: file }));
                           clearFieldError([key, 'uploads']);
                           if (Object.keys(clientFieldErrors).length <= 1) {
                             setUploadNotice(null);
                           }
                         }}
                       />
+                      {files[requirement.id] ? (
+                        <p className={HINT_TEXT}>Attached: {files[requirement.id].name}</p>
+                      ) : null}
                       <FieldError message={errors[`requirements.${requirement.id}`]} />
                     </li>
                   ))}
@@ -897,11 +993,23 @@ export function RequestForm({
                 maxLength={255}
                 placeholder="Your email..."
                 aria-invalid={Boolean(errors.citizen_email)}
-                onChange={() => clearFieldError('citizen_email')}
+                onChange={(event) => {
+                  setEmail(event.target.value);
+                  clearFieldError('citizen_email');
+                  setResult((prev) => (prev?.duplicate ? null : prev));
+                }}
                 className="req-field mt-2"
               />
               <p className={HINT_TEXT}>We&rsquo;ll send your tracking link here.</p>
               <FieldError message={errors.citizen_email} />
+              {emailCheck ? (
+                <EmailCheck
+                  email={email}
+                  verified={emailVerified}
+                  siteKey={turnstileSiteKey}
+                  onVerified={markEmailVerified}
+                />
+              ) : null}
             </div>
 
             <div>
@@ -965,7 +1073,7 @@ export function RequestForm({
             </div>
 
             <div className="pt-1">
-              <SubmitButton coolingDown={coolingDown} />
+              <SubmitButton coolingDown={coolingDown} locked={!emailVerified} />
             </div>
           </div>
         </div>

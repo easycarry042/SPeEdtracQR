@@ -37,7 +37,7 @@ const local = (date: Date): string => formatNaive(date, 'Y-m-d\\TH:i');
 
 export async function calendar(): Promise<CalendarData> {
   const rows = await db.bookings.findMany({
-    where: { status: { not: 'cancelled' }, ends_at: { gte: startOfDay(now()) } },
+    where: { status: { not: 'cancelled' }, document: { is: { deleted_at: null, quarantined_at: null } }, ends_at: { gte: startOfDay(now()) } },
     orderBy: { starts_at: 'asc' },
     select: {
       id: true,

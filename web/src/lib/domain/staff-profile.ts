@@ -415,7 +415,7 @@ export async function profile(userId: number, viewer: Actor, tab: string) {
     worklist: isOwn
       ? (
           await db.documents.findMany({
-            where: { AND: [documentScope(viewer), { status: { in: OPEN_STATUSES }, deleted_at: null }] },
+            where: { AND: [documentScope(viewer), { status: { in: OPEN_STATUSES }, deleted_at: null, quarantined_at: null }] },
             orderBy: { created_at: 'desc' },
             take: 20,
             select: DOC_SELECT,
@@ -430,6 +430,7 @@ export async function profile(userId: number, viewer: Actor, tab: string) {
                 assigned_to: null,
                 status: { in: ['pending', 'in_progress', 'in_review', 'approved'] },
                 deleted_at: null,
+                quarantined_at: null,
                 ...(!viewer.can('manage system') && viewer.departmentId !== null
                   ? { OR: [{ department_id: id(viewer.departmentId) }, { department_id: null }] }
                   : {}),

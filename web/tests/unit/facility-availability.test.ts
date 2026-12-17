@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { parseNaive } from '@/lib/time';
+import { now, parseNaive } from '@/lib/time';
 
 const findResource = vi.fn();
 const findBookings = vi.fn();
@@ -84,11 +84,15 @@ describe('bookedFacilityDates', () => {
       kind: 'facility',
       is_active: true,
     });
-    expect(findBookings.mock.calls[0][0].where).toMatchObject({
-      status: { not: 'cancelled' },
+    // Approved always holds; pending only while recent (48 hours from now()).
+    const { where } = findBookings.mock.calls[0][0];
+    expect(where).toMatchObject({
+      OR: [{ status: 'approved' }, { status: 'pending', created_at: { gte: expect.any(Date) } }],
       returned_at: null,
-      document: { is: { deleted_at: null } },
+      document: { is: { deleted_at: null, quarantined_at: null } },
     });
+    const heldForHours = (now().getTime() - where.OR[1].created_at.gte.getTime()) / 3_600_000;
+    expect(heldForHours).toBeCloseTo(48, 1);
   });
 
   it('returns empty array for malformed month inputs', async () => {

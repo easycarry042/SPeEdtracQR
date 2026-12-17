@@ -13,10 +13,12 @@ import {
   staffFilterCount,
   type StaffFilterState,
 } from '@/components/review/staff-table-filter';
+import { IncomingQueue } from '@/components/review/incoming-queue';
+import type { IncomingRow } from '@/lib/domain/quarantine';
 import { useCompletedHistory } from '@/components/review/use-completed-history';
 import { claimDocument } from '@/app/actions/document';
 
-type Tab = 'pool' | 'active' | 'department' | 'returned' | 'triage' | 'completed';
+type Tab = 'incoming' | 'pool' | 'active' | 'department' | 'returned' | 'triage' | 'completed';
 
 const PER_PAGE = 10;
 
@@ -29,6 +31,7 @@ const PER_PAGE = 10;
  * "Returned for Revision" highlights requests sent back by the supervisor with notes.
  */
 export function StaffQueues({
+  incoming,
   openRequests,
   triage,
   active,
@@ -39,6 +42,7 @@ export function StaffQueues({
   openTracking,
   initialOpen = null,
 }: {
+  incoming: IncomingRow[];
   openRequests: ReviewRow[];
   triage: ReviewRow[];
   active: ReviewRow[];
@@ -184,6 +188,7 @@ export function StaffQueues({
               ['department', 'Department Requests', departmentRequests.length],
               ['returned', 'Returned for Revision', returned.length],
               ['triage', 'To Accept', triage.length],
+              ['incoming', 'Incoming / Unverified', incoming.length],
               ['completed', 'Completed', completedCount],
             ] as const
           ).map(([key, label, count]) => (
@@ -206,7 +211,7 @@ export function StaffQueues({
           ))}
         </div>
 
-        <div className="flex min-w-0 flex-1 items-center justify-end gap-3">
+        <div className={tab === 'incoming' ? 'hidden' : 'flex min-w-0 flex-1 items-center justify-end gap-3'}>
           <label htmlFor="staffSearch" className="sr-only">
             Search requests
           </label>
@@ -252,7 +257,9 @@ export function StaffQueues({
         </p>
       ) : null}
 
-      <div className="st-card">
+      {tab === 'incoming' ? <IncomingQueue rows={incoming} /> : null}
+
+      <div className={tab === 'incoming' ? 'hidden' : 'st-card'}>
         <RequestTable
           rows={pageItems}
           onOpen={setOpen}

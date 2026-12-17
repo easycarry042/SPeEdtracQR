@@ -3,10 +3,11 @@ import { db, id } from '@/lib/db';
 import { requireActor } from '@/lib/auth/actor';
 import { AuthenticatedPage } from '@/components/shell/authenticated-page';
 import { DocumentStatus, activeValues } from '@/lib/domain/document-status';
-import { ORIGIN_INTERNAL, canViewUnclaimedQueue, documentScope } from '@/lib/domain/scope';
+import { canViewUnclaimedQueue, citizenFacing, documentScope } from '@/lib/domain/scope';
 import { REVIEW_SELECT, collection } from '@/lib/domain/request-review';
 import { completedCount } from '@/lib/domain/completed-history';
 import { atRisk } from '@/lib/domain/sla-watch';
+import { incomingFor } from '@/lib/domain/quarantine';
 import { StaffQueues } from './queues';
 import { AtRiskStrip } from './at-risk-strip';
 
@@ -28,7 +29,7 @@ export default async function StaffDashboardPage({
 
   const mine = {
     deleted_at: null,
-    origin: { not: ORIGIN_INTERNAL },
+    ...citizenFacing,
     assigned_to: id(actor.id),
   } as const;
 
@@ -52,12 +53,12 @@ export default async function StaffDashboardPage({
   });
   const handledTypeNames = handlerLinks.map((link) => link.requestType.name);
 
-  const [openRows, triageRows, activeRows, departmentRows, completedTotal] = await Promise.all([
+  const [openRows, triageRows, activeRows, departmentRows, completedTotal, incoming] = await Promise.all([
     // Department Pool ("Available Pool"): unassigned requests in staff's department
     db.documents.findMany({
       where: {
         deleted_at: null,
-        origin: { not: ORIGIN_INTERNAL },
+        ...citizenFacing,
         assigned_to: null,
         ...poolDeptFilter,
         status: { in: [DocumentStatus.Pending, DocumentStatus.InProgress] },
@@ -71,7 +72,7 @@ export default async function StaffDashboardPage({
     db.documents.findMany({
       where: {
         deleted_at: null,
-        origin: { not: ORIGIN_INTERNAL },
+        ...citizenFacing,
         ...deptFilter,
         accepted_at: null,
         status: { in: [DocumentStatus.Pending, DocumentStatus.InProgress] },
@@ -98,7 +99,7 @@ export default async function StaffDashboardPage({
     db.documents.findMany({
       where: {
         deleted_at: null,
-        origin: { not: ORIGIN_INTERNAL },
+        ...citizenFacing,
         ...deptFilter,
         status: { in: activeValues() },
       },
@@ -109,6 +110,9 @@ export default async function StaffDashboardPage({
 
     // The whole history, paged by the Completed tab itself; only the count here.
     completedCount(actor),
+
+    // Held for checking; in none of the queues above.
+    incomingFor(actor),
   ]);
 
   const [openRequests, triage, active, departmentRequests] = await Promise.all([
@@ -130,7 +134,7 @@ export default async function StaffDashboardPage({
       where: {
         tracking_number: openTracking,
         deleted_at: null,
-        origin: { not: ORIGIN_INTERNAL },
+        ...citizenFacing,
         OR: [documentScope(actor), { status: DocumentStatus.Completed }],
       },
       select: REVIEW_SELECT,
@@ -168,6 +172,7 @@ export default async function StaffDashboardPage({
     normalizedTab === 'department' ||
     normalizedTab === 'returned' ||
     normalizedTab === 'triage' ||
+    normalizedTab === 'incoming' ||
     normalizedTab === 'completed'
       ? normalizedTab
       : returned.length > 0
@@ -185,13 +190,14 @@ export default async function StaffDashboardPage({
       {pressing.length > 0 ? <AtRiskStrip rows={pressing} /> : null}
 
       <StaffQueues
+        incoming={incoming}
         openRequests={openRequests}
         triage={triage}
         active={active}
         departmentRequests={departmentRequests}
         returned={returned}
         completedCount={completedTotal}
-        activeTab={activeTab as 'pool' | 'active' | 'department' | 'returned' | 'triage' | 'completed'}
+        activeTab={activeTab as 'pool' | 'active' | 'department' | 'returned' | 'triage' | 'completed' | 'incoming'}
         openTracking={openTracking}
         initialOpen={initialOpen}
       />

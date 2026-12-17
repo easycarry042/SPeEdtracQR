@@ -1,9 +1,10 @@
 import { db, id, toId } from '@/lib/db';
 import { logOnDocument } from '@/lib/activity';
-import { DocumentStatus } from '@/lib/domain/document-status';
+import { DocumentStatus, isTerminal } from '@/lib/domain/document-status';
 import { notify } from '@/lib/domain/notifications';
 import { REVIEW_NEEDS_REVISION } from '@/lib/domain/requirement-review';
 import { ORIGIN_INTERNAL } from '@/lib/domain/scope';
+import { checkFileQuality } from '@/lib/domain/file-quality';
 import { checkFileSignature } from '@/lib/domain/file-signatures';
 import { ActionError } from '@/lib/domain/status-actions';
 import { check as checkUpload } from '@/lib/domain/upload-rules';
@@ -47,6 +48,17 @@ async function openDocument(trackingNumber: string) {
   return document;
 }
 
+/** Finished, denied or withdrawn: nobody is waiting for another file. */
+function refuseIfClosed(status: string): void {
+  if (status === DocumentStatus.Completed) {
+    throw new ActionError('This ticket is already completed. Uploads are no longer accepted.');
+  }
+
+  if (isTerminal(status as DocumentStatus)) {
+    throw new ActionError('This request is closed. Uploads are no longer accepted.');
+  }
+}
+
 /** Supporting files for the office, up to five at a time, with an optional note. */
 export async function uploadFiles(
   trackingNumber: string,
@@ -56,9 +68,7 @@ export async function uploadFiles(
 ): Promise<{ message: string }> {
   const document = await openDocument(trackingNumber);
 
-  if (document.status === DocumentStatus.Completed) {
-    throw new ActionError('This ticket is already completed. Uploads are no longer accepted.');
-  }
+  refuseIfClosed(document.status);
 
   const chosen = files.filter((file) => file.size > 0);
   const receipts = uploadedReceipts.map((r) => r.trim()).filter(Boolean);
@@ -161,7 +171,10 @@ export async function reuploadRequirement(
   const receipt = uploadedReceipt?.trim() || null;
 
   if (!receipt) {
-    const problem = checkUpload(file, { required: true }) ?? (await checkFileSignature(file));
+    const problem =
+      checkUpload(file, { required: true }) ??
+      (await checkFileSignature(file)) ??
+      (await checkFileQuality(new Uint8Array(await file!.arrayBuffer()), file!.name));
 
     if (problem) {
       throw new ActionError(problem);
@@ -177,9 +190,7 @@ export async function reuploadRequirement(
     throw new ActionError('That item is no longer on this request.');
   }
 
-  if (document.status === DocumentStatus.Completed) {
-    throw new ActionError('This ticket is already completed. Uploads are no longer accepted.');
-  }
+  refuseIfClosed(document.status);
 
   if (requirement.review_status !== REVIEW_NEEDS_REVISION) {
     throw new ActionError('This document is not awaiting revision.');

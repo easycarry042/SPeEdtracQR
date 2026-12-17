@@ -5,6 +5,8 @@ import { Speedy } from '@/components/citizen/speedy';
 import { PageIntro } from '@/components/citizen/page-intro';
 import { RequestForm, type TypeOption } from '@/components/citizen/request-form';
 import { db, toId } from '@/lib/db';
+import { emailCheckRequired } from '@/lib/domain/email-verification';
+import { turnstileSiteKey } from '@/lib/turnstile';
 import { now, formatNaive } from '@/lib/time';
 
 export const metadata: Metadata = {
@@ -91,7 +93,13 @@ export default async function RequestPage() {
           code by email, so you can follow it from filing to pickup.
         </PageIntro>
 
-        <RequestForm types={types} popularTypes={popularTypes} today={formatNaive(now(), 'Y-m-d')} />
+        <RequestForm
+          types={types}
+          popularTypes={popularTypes}
+          today={formatNaive(now(), 'Y-m-d')}
+          emailCheck={emailCheckRequired()}
+          turnstileSiteKey={turnstileSiteKey()}
+        />
       </main>
 
       <SiteFooter />

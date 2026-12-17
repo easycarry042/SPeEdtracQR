@@ -5,6 +5,8 @@
  * immediate per-field feedback and highlights before any server round-trip.
  */
 
+import { EMAIL_MAX, isEmail } from '@/lib/domain/email-address';
+
 export type ClientRequestTypeMeta = {
   name: string;
   kind: string;
@@ -18,7 +20,6 @@ const CONTACT_EXAMPLE = '09123456789';
 const CONTACT_SEPARATORS = /[\s()\-.]+/g;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^\d{2}:\d{2}$/;
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const isDigits = (value: string): boolean => value !== '' && /^\d+$/.test(value);
 
@@ -151,10 +152,10 @@ export function validateCitizenRequestClient(
   const email = str(form, 'citizen_email');
   if (email === '') {
     errors.citizen_email = 'Please enter your email address.';
-  } else if (!EMAIL_RE.test(email)) {
-    errors.citizen_email = 'Please enter a valid email address.';
-  } else if (email.length > 255) {
+  } else if (email.length > EMAIL_MAX) {
     errors.citizen_email = 'Keep your email address to 255 characters.';
+  } else if (!isEmail(email)) {
+    errors.citizen_email = 'Please enter a valid email address.';
   }
 
   const contactProblem = validateContactNumberClient(str(form, 'citizen_contact'));

@@ -25,7 +25,7 @@ npm run db:seed:tourism            # CTCAO office, resources, placeholder staff,
 npm run db:seed:am                 # Action Mamamayan office + its Clerk account (after seed-roles)
 ```
 
-- **Tests and the database:** `tests/setup.ts` loads `web/.env`, and `web/.env` points at **Supabase**. The integration tests (`tests/integration`) and some unit tests that only partly mock `db` then read (and the rate-limit test writes) the live database. Run tests against a local Postgres instead: `DATABASE_URL=postgresql://postgres@127.0.0.1:5432/speedtraqr_ctcao npx vitest run`. Local Postgres 18 runs on this PC (trust auth); `speedtraqr_ctcao` has the migrations and the tourism seed.
+- **Tests and the database:** `tests/setup.ts` loads `web/.env`, and `web/.env` points at **Supabase**. The integration tests (`tests/integration`) and some unit tests that only partly mock `db` then read (and the rate-limit test writes) the live database. Run tests against a local Postgres instead: `DATABASE_URL=postgresql://postgres@127.0.0.1:5432/speedtraqr_ctcao npx vitest run`. That database needs a local Postgres with the migrations and the tourism seed; on a PC without one the tests that need it fail to connect, which is still better than letting them reach Supabase.
 - Never print secrets from `.env` (DB password, mail password, keys).
 
 ## Architecture
@@ -49,7 +49,8 @@ npm run db:seed:am                 # Action Mamamayan office + its Clerk account
 
 Statuses (`lib/domain/document-status.ts`): **Pending → Ongoing (`in_progress`) → Pending Approval (`in_review`) → Ready for Claim (`completed`)**, plus Returned, On Hold, Denied. `approved` is retired (old rows read as Ready for Claim). Citizen surfaces use `CITIZEN_LABELS` ("Received & Queued" … "Ready for Pickup / Claiming").
 
-1. **Intake** (`app/actions/request.ts`): the request goes to its type's office and is **auto-assigned** to an on-duty usual handler (`auto-dispatch.ts`: round-robin over `request_type_handlers` whose user is active and `is_available`). With nobody on duty it lands in the office **pool**. Supervisors are belled either way.
+0. **Screening** (`app/actions/request.ts`), in order: an emailed 6-digit code (`email-verification.ts`; needed whenever `MAIL_HOST` is set, `REQUEST_EMAIL_OTP=false` switches it off) with Cloudflare Turnstile in front of "Send code" (`lib/turnstile.ts`; off until both `TURNSTILE_*` keys are set); a prompt when the same email filed the same type in the last 24 hours; the required files (a requirement marked mandatory must be attached, and `file-quality.ts` refuses tiny, blank or unreadable ones); then the daily allowance (`filing-limits.ts`: 5 per mailbox, with loose device and IP backstops). A duplicate filed anyway is **held** (`documents.quarantined_at`, `quarantine.ts`) in the dashboards' **Incoming / Unverified** tab until staff accept or reject it. `citizenFacing` leaves held requests out, so use it (not a bare `origin` check) in every staff queue, count and report.
+1. **Intake**: the request goes to its type's office **pool**, and its supervisors and staff are belled (`new-request-notice.ts`). Nobody is assigned at filing; `auto-dispatch.ts` is used only when an unaccepted assignment moves on.
 2. **Staff:** accept an assignment, or **claim** from the pool (`review-actions.claim`, atomic) → Ongoing. Accepting bells the supervisors (`office-progress.ts`).
 3. **Submit for Supervisor Review** (`review-actions.submitForClearance`): required files must be checked → Pending Approval; supervisors are belled.
 4. **Supervisor** (own office only; super admins any): **Confirm & Release** (`review-actions.approveClearance`, the ONLY path to Ready for Claim; only from Pending Approval) → stamps `reviewed_by/at`, tells the citizen by email (unless opted out), SMS (if a gateway is set) and a public thread message carrying the supervisor's note as claiming instructions; or **Return for Revision** (`returnToStaff`: back to Ongoing, the note kept in `supervisor_notes` — internal, never `remarks`, which the citizen's tracker shows); or **Deny** (terminal).
@@ -61,6 +62,7 @@ Statuses (`lib/domain/document-status.ts`): **Pending → Ongoing (`in_progress`
 
 Other rules:
 - **Requirement checks:** an uploaded file must be opened (`?open=1`) before it can be marked checked (`requirement-review.ts`); nothing uploaded = checked at the counter.
+- **Unapproved bookings hold their slot for 48 hours** (`lending.holdsSlot`); after that others may ask for it and the first approval wins.
 - **Bookings:** approving a booking needs the request assigned and accepted (`lending.ts`, `lending-desk.ts`); Ready for Claim needs the reservation approved (`status-gate.ts`).
 - **CTCAO setup:** each request type has usual handlers and may ask one extra question (`request_types.details_label` → `documents.details`); the public form has an optional Office or organization field (`documents.requester_office`), so other offices file through it too. Non-tourism request types are switched off (Request Types page turns them back on).
 

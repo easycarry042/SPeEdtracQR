@@ -324,7 +324,7 @@ export function RequestTypeForm({
                         editRequirement(index, { isMandatory: event.target.checked })
                       }
                     />
-                    Required
+                    Must be attached online
                   </label>
 
                   <button

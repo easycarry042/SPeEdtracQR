@@ -1,5 +1,5 @@
 import { db, id } from '@/lib/db';
-import { BOOKING_STATUS, KIND_FACILITY } from '@/lib/domain/lending';
+import { KIND_FACILITY, holdsSlot } from '@/lib/domain/lending';
 import { addDays, parseNaive, toDateString } from '@/lib/time';
 
 const MONTH_RE = /^(\d{4})-(0[1-9]|1[0-2])$/;
@@ -59,8 +59,8 @@ export function expandBookingDateRange(
 
 /**
  * Returns sorted unique `YYYY-MM-DD` dates across the 6-week visible grid of
- * `monthIso` (`YYYY-MM`) that already have an active (non-cancelled,
- * non-returned, non-deleted) booking for the given facility. Zero PII is
+ * `monthIso` (`YYYY-MM`) that already have a booking holding the given
+ * facility (`holdsSlot`: approved, or pending and recent). Zero PII is
  * queried or returned.
  */
 export async function bookedFacilityDates(
@@ -107,9 +107,8 @@ export async function bookedFacilityDates(
   const rows = await db.bookings.findMany({
     where: {
       resource_id: id(resourceId),
-      status: { not: BOOKING_STATUS.Cancelled },
+      ...holdsSlot(),
       returned_at: null,
-      document: { is: { deleted_at: null } },
       starts_at: { lte: windowEnd },
       ends_at: { gte: windowStart },
     },

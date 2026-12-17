@@ -71,7 +71,7 @@ const DOCUMENT_SELECT = {
 
 async function loadOrFail(documentId: number) {
   const document = await db.documents.findFirst({
-    where: { id: id(documentId), deleted_at: null },
+    where: { id: id(documentId), deleted_at: null, quarantined_at: null },
     select: DOCUMENT_SELECT,
   });
 

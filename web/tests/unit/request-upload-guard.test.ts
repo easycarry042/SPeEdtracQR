@@ -40,6 +40,15 @@ describe('RequestForm upload guards', () => {
     expect(errors.uploads).toContain('10 MB');
   });
 
+  it('asks for a required file that was not chosen, and not for an optional one', () => {
+    const errors = validateRequirementUploads(new FormData(), [
+      { id: 1, label: 'Letter of Request', mandatory: true },
+      { id: 2, label: 'Program', mandatory: false },
+    ]);
+
+    expect(errors).toEqual({ 'requirements.1': 'Please attach: Letter of Request.' });
+  });
+
   it('preserves text field values when client-side validation refuses a submit', () => {
     const form = new FormData();
     form.set('citizen_name', '  Juan Cruz  ');

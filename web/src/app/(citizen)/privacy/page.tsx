@@ -22,7 +22,7 @@ export const metadata: Metadata = {
  * Protection Officer is — are marked "To be confirmed" until the City supplies
  * them. DO NOT PUBLISH with those markers still showing.
  */
-const UPDATED = 'October 17, 2026';
+const UPDATED = 'December 17, 2026';
 
 const SECTIONS: Array<[string, string]> = [
   ['collect', 'What we collect'],
@@ -119,6 +119,7 @@ export default function PrivacyPage() {
             <p>We use your information only to handle the request you filed:</p>
             <ul className={LIST}>
               <li>to route it to the offices that must act on it;</li>
+              <li>to email you a code that confirms your address before you file;</li>
               <li>to email you your tracking number, QR code and status updates;</li>
               <li>to contact you if a requirement needs to be corrected or something is missing;</li>
               <li>to release the finished document to you.</li>
@@ -174,8 +175,9 @@ export default function PrivacyPage() {
                 forged.
               </li>
               <li>
-                The site uses only the cookies it needs to keep your session secure. There are no
-                advertising or tracking cookies.
+                The site uses only the cookies it needs to keep your session secure, to remember that
+                you verified your email, and to limit how many requests one device files in a day.
+                There are no advertising or tracking cookies.
               </li>
             </ul>
           </Section>

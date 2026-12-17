@@ -1,4 +1,5 @@
 import * as contactNumber from '@/lib/domain/contact-number';
+import { isEmail } from '@/lib/domain/email-address';
 import { parseNaive, toDateString } from '@/lib/time';
 
 /**
@@ -60,13 +61,15 @@ export function validateIdentity(input: SubmissionInput): Errors {
 
   if (input.citizen_name.trim() === '') {
     errors.citizen_name = 'Please enter your name.';
+  } else if (input.citizen_name.length > 255) {
+    errors.citizen_name = 'Keep your name to 255 characters.';
   }
 
   const email = input.citizen_email.trim();
 
   if (email === '') {
     errors.citizen_email = 'Please enter your email address.';
-  } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  } else if (!isEmail(email)) {
     errors.citizen_email = 'Please enter a valid email address.';
   }
 

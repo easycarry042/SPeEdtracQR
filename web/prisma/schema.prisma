@@ -220,6 +220,9 @@ model documents {
   reviewed_at              DateTime?                 @db.Timestamp(0)
   supervisor_notes         String?                   @db.Text
   hold_reminder_sent_at    DateTime?                 @db.Timestamp(0)
+  /// Set while a citizen request waits in "Incoming / Unverified", outside every queue and count.
+  quarantined_at           DateTime?                 @db.Timestamp(0)
+  quarantine_reason        String?                   @db.VarChar(255)
   bookings                 bookings[]
   document_attachments     document_attachments[]
   document_comments        document_comments[]
@@ -245,6 +248,7 @@ model documents {
   @@index([department_id], map: "documents_department_id_index")
   @@index([held_by], map: "documents_held_by_index")
   @@index([origin], map: "documents_origin_index")
+  @@index([quarantined_at], map: "documents_quarantined_at_index")
   @@index([released_by], map: "documents_released_by_index")
   @@index([requesting_department_id], map: "documents_requesting_department_id_index")
   @@index([status], map: "documents_status_index")
@@ -504,6 +508,17 @@ model users {
 /// Fixed-window request counters for the public endpoints (Laravel's
 /// `throttle:` middleware kept these in its cache). In the database because a
 /// Vercel deployment has no shared memory between function instances.
+/// A 6-digit code emailed to a citizen before they may file. Only its hash is stored.
+model email_verifications {
+  id          String    @id @db.VarChar(36)
+  email       String    @db.VarChar(255)
+  code_hash   String    @db.VarChar(64)
+  attempts    Int       @default(0)
+  expires_at  DateTime  @db.Timestamptz(3)
+  consumed_at DateTime? @db.Timestamptz(3)
+
+  @@index([expires_at], map: "email_verifications_expires_at_index")
+}
 model rate_limits {
   key      String   @id @db.VarChar(191)
   hits     Int

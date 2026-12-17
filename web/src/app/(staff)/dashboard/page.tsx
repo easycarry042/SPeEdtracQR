@@ -9,8 +9,9 @@ import { routes } from '@/lib/routes';
 import { AuthenticatedPage } from '@/components/shell/authenticated-page';
 import { StaffStatTile } from '@/components/staff-stat-tile';
 import { DocumentStatus, activeValues } from '@/lib/domain/document-status';
-import { ORIGIN_INTERNAL, canViewAll, documentScope } from '@/lib/domain/scope';
+import { ORIGIN_INTERNAL, canViewAll, citizenFacing, documentScope } from '@/lib/domain/scope';
 import { REVIEW_SELECT, assignableStaff, collection } from '@/lib/domain/request-review';
+import { incomingFor } from '@/lib/domain/quarantine';
 import { DashboardQueues } from './queues';
 import { GlanceStrip } from './glance-strip';
 import { DutyStatusToggle } from '@/components/shell/duty-status-toggle';
@@ -66,7 +67,7 @@ export default async function DashboardPage({
 
   const citizenBase: Prisma.documentsWhereInput = {
     deleted_at: null,
-    origin: { not: ORIGIN_INTERNAL },
+    ...citizenFacing,
   };
 
   const scope = documentScope(actor);
@@ -79,6 +80,7 @@ export default async function DashboardPage({
     inProgressCount,
     staff,
     glance,
+    incoming,
   ] = await Promise.all([
     // Awaiting approval: still Pending and not yet assigned. Assigning removes
     // it from this queue.
@@ -151,6 +153,9 @@ export default async function DashboardPage({
     // A one-line glance at the office's last 30 days, from the same numbers as
     // Reports (the queue stays this page's job; the charts live there).
     departmentId === null ? Promise.resolve(null) : kpis(subDays(now(), 29), now(), departmentId),
+
+    // Held for checking; in none of the queues or counts above.
+    incomingFor(actor),
   ]);
 
   const staffIds = staff.map((s) => id(s.id));
@@ -194,7 +199,7 @@ export default async function DashboardPage({
       where: {
         tracking_number: openTracking,
         deleted_at: null,
-        origin: { not: ORIGIN_INTERNAL },
+        ...citizenFacing,
         OR: [documentScope(actor), { status: DocumentStatus.Completed }],
       },
       select: REVIEW_SELECT,
@@ -234,7 +239,9 @@ export default async function DashboardPage({
           ? 'pending'
           : tab === 'completed' || tab === 'done'
             ? 'completed'
-            : null;
+            : tab === 'incoming'
+              ? 'incoming'
+              : null;
 
   const activeTab =
     normalizedTab ??
@@ -356,6 +363,7 @@ export default async function DashboardPage({
 
         {/* ── The office's requests ────────────────────────────────────────── */}
         <DashboardQueues
+          incoming={incoming}
           pending={pending}
           active={active}
           clearance={clearance}

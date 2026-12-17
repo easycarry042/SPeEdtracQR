@@ -36,6 +36,17 @@ vi.mock('@/lib/mail/send', async (original) => ({
   queueMail,
 }));
 
+/** Re-uploads are opened and looked at, so they need a real picture. */
+const realPicture = async (): Promise<File> => {
+  const { default: sharp } = await import('sharp');
+  const bytes = await sharp({ create: { width: 600, height: 600, channels: 3, background: '#ffffff' } })
+    .composite([{ input: Buffer.from('<svg width="200" height="200"><rect width="200" height="200"/></svg>') }])
+    .jpeg()
+    .toBuffer();
+
+  return new File([new Uint8Array(bytes)], 'id.jpg', { type: 'image/jpeg' });
+};
+
 const uploads = await import('@/lib/domain/citizen-uploads');
 
 const TN = 'SPD-20261023-ABC234';
@@ -89,6 +100,12 @@ describe('uploadFiles', () => {
     await expect(uploads.uploadFiles(TN, [file()], null)).rejects.toThrow('already completed');
   });
 
+  it('refuses uploads on a denied request', async () => {
+    documentFindFirst.mockResolvedValue(request(DocumentStatus.Denied));
+
+    await expect(uploads.uploadFiles(TN, [file()], null)).rejects.toThrow('This request is closed');
+  });
+
   it('caps an upload at five files', async () => {
     const six = Array.from({ length: 6 }, (_, i) => file(`f${i}.jpg`));
 
@@ -122,14 +139,14 @@ describe('reuploadRequirement', () => {
   it('only takes a file for an item returned for revision', async () => {
     requirementFindFirst.mockResolvedValue({ id: 11n, label: 'Cedula', review_status: 'approved' });
 
-    await expect(uploads.reuploadRequirement(TN, 11, file())).rejects.toThrow('not awaiting revision');
+    await expect(uploads.reuploadRequirement(TN, 11, await realPicture())).rejects.toThrow('not awaiting revision');
     expect(storePrivate).not.toHaveBeenCalled();
   });
 
   it('puts the item back to pending and clears the old open and check', async () => {
     requirementFindFirst.mockResolvedValue({ id: 11n, label: 'Cedula', review_status: 'needs_revision' });
 
-    const result = await uploads.reuploadRequirement(TN, 11, file());
+    const result = await uploads.reuploadRequirement(TN, 11, await realPicture());
 
     expect(requirementUpdate.mock.calls[0][0].data).toMatchObject({
       uploaded_file_path: 'document-requirements/stored.jpg',
