@@ -13,9 +13,25 @@ import {
   canBeRevisedBy,
   currentRequestStep,
   currentStepHasCustody,
+  isInternal,
   isSoftCopy,
   statusOf,
 } from '@/lib/domain/document';
+import {
+  canSignCurrentLevel,
+  ownLevelLater,
+  recordBypass,
+  reviewPlanFor,
+  tellTheReviewers,
+  waitingOnReview,
+  type ReviewPlan,
+} from '@/lib/domain/office-review';
+import {
+  RECOMMENDATION,
+  RECOMMENDATION_LABEL,
+  REVIEW_STATUS,
+  isRecommendation,
+} from '@/lib/domain/office-review-kinds';
 import { trackingNumber as decodeScan, FOREIGN_CODE_MESSAGE } from '@/lib/domain/scanned-code';
 import { internalOutcome, tellTheHop } from '@/lib/domain/internal-events';
 import { isRecipientAt } from '@/lib/domain/internal-request-form';
@@ -89,15 +105,27 @@ async function loadOrFail(documentId: number): Promise<StepDocument> {
   return document;
 }
 
+function notReceivedYet(document: StepDocument): ActionError {
+  return new ActionError(
+    isSoftCopy(document)
+      ? 'Receive this request before acting on it — scan its QR to pick it up first.'
+      : "Scan the folder's QR to take custody before acting on this request — the paper must be physically in your office first.",
+  );
+}
+
 /**
  * Gate + resolve the current hop. Refused unless this user holds it, and the
  * endorsement stays locked until the office has taken custody of the folder for
  * THIS hop — custody recorded at an earlier office does not carry over.
+ *
+ * Then the office's own hierarchy: where the office has review levels, anyone
+ * but its Head waits until every level has signed. The Head may decide now;
+ * the levels still waiting are recorded as bypassed when they do.
  */
 async function authorizeAction(
   document: StepDocument,
   actor: Actor | null,
-): Promise<RequestStepRow> {
+): Promise<{ step: RequestStepRow; plan: ReviewPlan }> {
   const documentId = toId(document.id);
   const step = await currentRequestStep(documentId);
 
@@ -105,16 +133,41 @@ async function authorizeAction(
     throw new ActionError('This action is unauthorized.', 403);
   }
 
-  if (!(await currentStepHasCustody(documentId, step))) {
+  // `canActOnCurrentStep` already refused a null step.
+  const held = step as RequestStepRow;
+
+  if (!(await currentStepHasCustody(documentId, held))) {
+    throw notReceivedYet(document);
+  }
+
+  const plan = await reviewPlanFor(held);
+  const blocking = waitingOnReview(actor, held, plan);
+
+  if (blocking) {
     throw new ActionError(
-      isSoftCopy(document)
-        ? 'Receive this request before acting on it — scan its QR to pick it up first.'
-        : "Scan the folder's QR to take custody before acting on this request — the paper must be physically in your office first.",
+      `${held.departmentName}'s review levels sign before the decision — ${blocking.title} has not reviewed it yet. Only the Head of Department can decide without waiting.`,
     );
   }
 
-  // `canActOnCurrentStep` already refused a null step.
-  return step as RequestStepRow;
+  return { step: held, plan };
+}
+
+/**
+ * Record the levels the Head decided past, and the words that say so on the
+ * decision's summary line (empty when nothing was waiting).
+ */
+async function settleReviews(step: RequestStepRow, plan: ReviewPlan, head: Actor): Promise<string> {
+  const bypassed = await recordBypass(step.id, plan, head);
+
+  return bypassed.length === 0
+    ? ''
+    : ` (decided by the Head without waiting for ${listOf(bypassed)} review)`;
+}
+
+function listOf(items: string[]): string {
+  return items.length <= 1
+    ? (items[0] ?? '')
+    : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 }
 
 function requireRemarks(input: StepDecisionInput, required: boolean): string | null {
@@ -281,7 +334,7 @@ export async function approve(
   input: StepDecisionInput,
 ): Promise<{ message: string }> {
   const document = await loadOrFail(documentId);
-  const step = await authorizeAction(document, actor);
+  const { step, plan } = await authorizeAction(document, actor);
   const signer = actor as Actor;
   const remarks = requireRemarks(input, false);
 
@@ -335,6 +388,7 @@ export async function approve(
   const signature = await freezeSignature(document, step, signer);
 
   await closeStep(step.id, STEP_STATUS.Approved, signer, remarks, signature);
+  const bypassNote = await settleReviews(step, plan, signer);
 
   // The office's RECEIVED stamp, when it chose to add one. Never blocks the
   // approval: a failed stamp is logged and the request moves on.
@@ -369,7 +423,7 @@ export async function approve(
     document,
     step,
     signer,
-    `${step.action} approved at ${step.departmentName} by ${signer.name} — forwarded to ${next.departmentName}`,
+    `${step.action} approved at ${step.departmentName} by ${signer.name}${bypassNote} — forwarded to ${next.departmentName}`,
   );
 
   return { message: `Approved — the request moves on to ${next.departmentName}.` };
@@ -380,6 +434,7 @@ async function freezeSignature(
   document: StepDocument,
   step: RequestStepRow,
   actor: Actor,
+  suffix = '',
 ): Promise<string> {
   const user = await db.users.findFirst({
     where: { id: id(actor.id) },
@@ -402,11 +457,141 @@ async function freezeSignature(
     );
   }
 
-  const copy = `request-signatures/${document.tracking_number}-step-${step.id}.png`;
+  const copy = `request-signatures/${document.tracking_number}-step-${step.id}${suffix}.png`;
 
   await putPrivate(copy, bytes, 'image/png');
 
   return copy;
+}
+
+export type ReviewInput = {
+  recommendation?: string | null;
+  remarks?: string | null;
+  /** The decoded QR payload from the folder's sticker (paper requests). */
+  documentScan?: string | null;
+  /** Why it could not be scanned — audited, and only accepted instead of a scan. */
+  scanOverrideReason?: string | null;
+};
+
+/**
+ * One review level signs off on the hop: the rank whose turn it is reads the
+ * request, recommends approve, return or deny, and e-signs. It then moves up to
+ * the next level, and after the last one to whoever decides.
+ *
+ * A recommendation is advice, never the decision: only the office's decision
+ * (approve, done, return, deny) moves the request between offices. The same
+ * proofs as a decision apply — the office has received it, the folder's QR is
+ * scanned (or the reason it cannot be is recorded), and the signature is frozen
+ * as of this moment.
+ */
+export async function signReview(
+  documentId: number,
+  actor: Actor | null,
+  input: ReviewInput,
+): Promise<{ message: string }> {
+  const document = await loadOrFail(documentId);
+
+  if (!actor || !isInternal(document)) {
+    throw new ActionError('This action is unauthorized.', 403);
+  }
+
+  const step = await currentRequestStep(toId(document.id));
+
+  if (!step || actor.departmentId !== step.department_id) {
+    throw new ActionError('This action is unauthorized.', 403);
+  }
+
+  if (!(await currentStepHasCustody(toId(document.id), step))) {
+    throw notReceivedYet(document);
+  }
+
+  const plan = await reviewPlanFor(step);
+  const level = plan.current;
+
+  if (level === null) {
+    throw new ActionError(
+      `Every review level at ${step.departmentName} has signed. The decision is next.`,
+    );
+  }
+
+  if (!canSignCurrentLevel(actor, step, plan)) {
+    const mine = ownLevelLater(actor, plan);
+
+    throw mine
+      ? new ActionError(`${level.title} reviews this first. It reaches you (${mine.title}) after them.`)
+      : new ActionError('This action is unauthorized.', 403);
+  }
+
+  if (!isRecommendation(input.recommendation)) {
+    throw new ActionError('Choose your recommendation: approve, return or deny.');
+  }
+
+  const recommendation = input.recommendation;
+  const remarks = (input.remarks ?? '').trim();
+
+  if (recommendation !== RECOMMENDATION.Approve && remarks === '') {
+    throw new ActionError('Explain your recommendation, so the next level and the Head know why.');
+  }
+
+  if (remarks.length > REMARKS_LIMIT) {
+    throw new ActionError(`Keep remarks to ${REMARKS_LIMIT} characters.`);
+  }
+
+  await confirmScannedFolder(document, actor, input);
+
+  const signature = await freezeSignature(document, step, actor, `-review-${level.rankId}`);
+
+  try {
+    await db.request_step_reviews.create({
+      data: {
+        request_step_id: id(step.id),
+        rank_id: level.rankId === null ? null : id(level.rankId),
+        rank_title: level.title,
+        level: level.level,
+        status: REVIEW_STATUS.Signed,
+        recommendation,
+        remarks: remarks === '' ? null : remarks,
+        signature_path: signature,
+        reviewer_id: id(actor.id),
+        acted_at: now(),
+        created_at: now(),
+        updated_at: now(),
+      },
+    });
+  } catch (error) {
+    // Two holders of one rank pressing Sign together: the first one counts.
+    if ((error as { code?: string } | null)?.code === 'P2002') {
+      throw new ActionError(`Someone at ${level.title} has just signed this. Reload to see it.`);
+    }
+
+    throw error;
+  }
+
+  const summary = `${level.title} review at ${step.departmentName}: ${actor.name} — ${RECOMMENDATION_LABEL[
+    recommendation
+  ].toLowerCase()}${remarks ? `: ${remarks}` : '.'}`;
+
+  await logOnDocument(toId(document.id), summary, actor.id, {
+    step_id: step.id,
+    department: step.departmentName,
+    rank: level.title,
+    recommendation,
+  });
+  await logSystemComment(toId(document.id), summary);
+
+  await tellTheReviewers(
+    { ...document, id: toId(document.id) },
+    { ...step, officeName: step.departmentName },
+    actor.id,
+  );
+
+  const next = plan.waiting[1] ?? null;
+
+  return {
+    message: next
+      ? `Signed — it moves up to ${next.title}.`
+      : `Signed — every review level has signed. It is ready for ${step.departmentName}'s decision.`,
+  };
 }
 
 type NextStep = { id: number; department_id: number; recipient_id: number | null; action: string; departmentName: string };
@@ -484,7 +669,7 @@ export async function complete(
   input: StepDecisionInput,
 ): Promise<{ message: string }> {
   const document = await loadOrFail(documentId);
-  const step = await authorizeAction(document, actor);
+  const { step, plan } = await authorizeAction(document, actor);
   const signer = actor as Actor;
   const remarks = requireRemarks(input, false);
 
@@ -506,6 +691,7 @@ export async function complete(
   await confirmScannedFolder(document, signer, input);
 
   await closeStep(step.id, STEP_STATUS.Approved, signer, remarks);
+  const bypassNote = await settleReviews(step, plan, signer);
   await skipOpenSteps(toId(document.id));
   await applyStatus(toId(document.id), DocumentStatus.Completed, signer.id);
 
@@ -513,7 +699,7 @@ export async function complete(
     document,
     step,
     signer,
-    `Marked done at ${step.departmentName} by ${signer.name} — the request is complete${
+    `Marked done at ${step.departmentName} by ${signer.name}${bypassNote} — the request is complete${
       remarks ? `: ${remarks}` : '.'
     }`,
   );
@@ -527,13 +713,14 @@ export async function deny(
   input: StepDecisionInput,
 ): Promise<{ message: string }> {
   const document = await loadOrFail(documentId);
-  const step = await authorizeAction(document, actor);
+  const { step, plan } = await authorizeAction(document, actor);
   const signer = actor as Actor;
   const remarks = requireRemarks(input, true) as string;
 
   await confirmScannedFolder(document, signer, input);
 
   await closeStep(step.id, STEP_STATUS.Denied, signer, remarks);
+  const bypassNote = await settleReviews(step, plan, signer);
   // Attribute the decision so the tracker can name who denied it.
   await applyStatus(toId(document.id), DocumentStatus.Denied, signer.id);
 
@@ -541,7 +728,7 @@ export async function deny(
     document,
     step,
     signer,
-    `Denied at ${step.departmentName} by ${signer.name}: ${remarks}`,
+    `Denied at ${step.departmentName} by ${signer.name}${bypassNote}: ${remarks}`,
   );
 
   return { message: 'Request denied. The filing office has been notified.' };
@@ -553,20 +740,21 @@ export async function returnToRequester(
   input: StepDecisionInput,
 ): Promise<{ message: string }> {
   const document = await loadOrFail(documentId);
-  const step = await authorizeAction(document, actor);
+  const { step, plan } = await authorizeAction(document, actor);
   const signer = actor as Actor;
   const remarks = requireRemarks(input, true) as string;
 
   await confirmScannedFolder(document, signer, input);
 
   await closeStep(step.id, STEP_STATUS.Returned, signer, remarks);
+  const bypassNote = await settleReviews(step, plan, signer);
   await applyStatus(toId(document.id), DocumentStatus.Returned);
 
   await recordOutcome(
     document,
     step,
     signer,
-    `Returned for revision at ${step.departmentName} by ${signer.name}: ${remarks}`,
+    `Returned for revision at ${step.departmentName} by ${signer.name}${bypassNote}: ${remarks}`,
   );
 
   return { message: 'Request returned to the filing office for revision.' };

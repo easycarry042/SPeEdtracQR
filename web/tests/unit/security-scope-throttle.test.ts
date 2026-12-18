@@ -64,6 +64,7 @@ function makeActor(overrides: {
     email: `user${overrides.id}@speedtraqr.local`,
     departmentId: overrides.departmentId,
     departmentName: overrides.departmentId ? `Dept ${overrides.departmentId}` : null,
+    departmentRankId: null,
     avatarPath: null,
     signaturePath: null,
     isActive: true,

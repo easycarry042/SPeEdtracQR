@@ -61,6 +61,7 @@ function makeActor(overrides: {
     email: `u${overrides.id}@example.com`,
     departmentId: overrides.departmentId,
     departmentName: overrides.departmentId ? `Dept ${overrides.departmentId}` : null,
+    departmentRankId: null,
     avatarPath: null,
     signaturePath: null,
     isActive: true,

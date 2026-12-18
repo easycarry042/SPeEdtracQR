@@ -132,6 +132,34 @@ Accounts: `om.head@speedtraqr.com` (Office of the Mayor), `cadm.head@speedtraqr.
 | TC-INT-088 | RECEIVED stamp — image | The file shows with a draggable, resizable stamp laid out like the paper one; after approving, a new file *Stamped RECEIVED by {office}* carries the office name, RECEIVED, the approver's e-signature and name on the BY line, and the date and time, at that spot; the earlier files are unchanged | Tick **Stamp the file RECEIVED**, drag the stamp to a clear margin, approve, open the new file | image scan | ☐ | ☐ | Usability |  |
 | TC-INT-089 | RECEIVED stamp — PDF and trail | On a PDF the stamp goes on the chosen page; at the next office the preview shows the earlier stamp, and the new stamp is added beside it | Approve with a stamp at two offices in turn | PDF scan, page `1` | ☐ | ☐ | Compatibility |  |
 
+## H. Office hierarchy — review levels inside an office (added 2026-12-18)
+
+The General Services Office (GSO) is the office under test: `jose.reyes@speedtraqr.com` is its Head (Supervisor) and `paolo.mendoza@speedtraqr.com` its staff. As the admin, first create a second GSO staff account in **Users** — `gso.staff2@speedtraqr.com`, role `staff`, office GSO, password `staff1234` — called "Staff 2" below. Paolo, Staff 2 and Jose each need a registered e-signature. File the requests in this section **straight to GSO** (TC-INT-085) from another office.
+
+| Test Case Scenario ID | Name of the Module Function | Test Case Scenario | Action | Actual Input | Pass | Fail | Product Quality Component | Comments/Suggestion |
+|---|---|---|---|---|---|---|---|---|
+| TC-INT-090 | Hierarchy page — Supervisor | The Supervisor opens **Office Hierarchy** from the sidebar and sees their own office: the **Head of Department** row with their name, no ranks yet, and the route *Received at GSO → Head of Department decides* | Log in, click **Office Hierarchy** | `jose.reyes@speedtraqr.com` | ☐ | ☐ | Functional Suitability |  |
+| TC-INT-091 | Hierarchy page — other office | A Supervisor cannot open another office's hierarchy: an office id in the URL is ignored and their own office shows | Copy the Budget Office's link from the admin's **Departments → Hierarchy**, then open it as Jose | `/hierarchy?department=<BO's id>` | ☐ | ☐ | Security |  |
+| TC-INT-092 | Hierarchy page — staff refused | Plain staff get no sidebar row, and the URL answers with the 403 page | Log in as staff, type the URL | `paolo.mendoza@speedtraqr.com`, `/hierarchy` | ☐ | ☐ | Security |  |
+| TC-INT-093 | Hierarchy page — admin | The admin reaches any office: **Setup → Office Hierarchy** with an office picker, and a **Hierarchy** button on each row of **Departments** | Log in as admin, open both routes, pick GSO | `admin@speedtraqr.com` | ☐ | ☐ | Functional Suitability |  |
+| TC-INT-094 | Ranks — add and order | A new rank goes to the top, just below the Head; ▲/▼ reorder it. After adding both and moving Section Chief down, the route reads *Received → 1. Section Chief → 2. Division Chief → Head of Department decides* | As Jose, add `Division Chief` then `Section Chief` (both *Reviews*), press ▼ on Section Chief | `Division Chief`, `Section Chief` | ☐ | ☐ | Functional Suitability |  |
+| TC-INT-095 | Ranks — refused names | A second rank with the same name (any case) is refused, and so is a rank named after the Head | Add `section chief`, then `Head of Department` | `section chief`, `Head of Department` | ☐ | ☐ | Functional Suitability |  |
+| TC-INT-096 | Ranks — assign staff | Paolo becomes Section Chief and Staff 2 Division Chief from the **Staff** table; Jose shows as **Head of Department** with no rank picker | Pick each person's rank from the select | Paolo → Section Chief, Staff 2 → Division Chief | ☐ | ☐ | Functional Suitability |  |
+| TC-INT-097 | Arrival — first level told | When GSO receives a request, Paolo is notified *awaiting your review*; the chain shows **Office review** with Section Chief *Reviewing now* and Division Chief *Waiting*; Paolo's **Internal** badge counts it and the row reads *Your review · Section Chief reviewing · 1 of 2* | File **REQ-H1** straight to GSO; Jose scans it in; log in as Paolo | REQ-H1 | ☐ | ☐ | Functional Suitability |  |
+| TC-INT-098 | Level 1 — review and sign | Paolo gets **Your review — Section Chief**, scans the folder QR, picks *Recommend approval* and presses **Sign & endorse** → *Signed — it moves up to Division Chief*; the ladder shows his signature, and Staff 2 is notified | As Paolo, open REQ-H1 | REQ-H1 QR | ☐ | ☐ | Functional Suitability |  |
+| TC-INT-099 | Levels in order | Before Section Chief signs, Staff 2 (Division Chief) has no sign button; the card says their level signs after Section Chief | On a fresh request **REQ-H2** received by GSO, log in as Staff 2 first | REQ-H2 | ☐ | ☐ | Functional Suitability |  |
+| TC-INT-100 | Review — reason required | *Recommend return* or *Recommend denial* cannot be signed without remarks | As the level whose turn it is, choose *Recommend denial*, leave remarks empty | (empty) | ☐ | ☐ | Functional Suitability |  |
+| TC-INT-101 | Last level → Head decides | When Division Chief signs REQ-H1, Jose is notified *Office review complete*; his decision card shows both recommendations and signatures; approving forwards as usual and the chain keeps both review signatures under GSO | As Staff 2 sign REQ-H1, then as Jose approve it | next office any | ☐ | ☐ | Functional Suitability |  |
+| TC-INT-102 | Head bypasses the levels | On REQ-H2 with no level signed, Jose may decide at once: the card warns the levels will be recorded as bypassed, the confirm dialog says so, and afterwards both levels read **Bypassed** with his name; the request's feed says *decided by the Head without waiting for Section Chief and Division Chief review* | As Jose, return REQ-H2 with a reason | `Wrong form` | ☐ | ☐ | Functional Suitability |  |
+| TC-INT-103 | Named recipient waits | A soft copy sent straight to GSO naming Paolo: Paolo receives it, signs as Section Chief, then waits (no decision buttons) until Division Chief signs; after that Paolo gets **Approve / Done / Return / Deny** | File **REQ-H3** as a soft copy to GSO, recipient Paolo; work it through as Paolo, Staff 2, Paolo | REQ-H3 | ☐ | ☐ | Functional Suitability |  |
+| TC-INT-104 | Vacant level passed over | With Staff 2's rank removed, the route shows Division Chief *(nobody yet — passed over)*; a new request needs only Section Chief before anyone but the Head decides | Set Staff 2 to *No rank*, file **REQ-H4**, sign as Paolo | REQ-H4 | ☐ | ☐ | Reliability |  |
+| TC-INT-105 | Rank stops reviewing | Unticking *Reviews* on Section Chief (after the confirm) means requests already at GSO no longer wait for it | Untick, then reopen a request waiting on Section Chief | — | ☐ | ☐ | Functional Suitability |  |
+| TC-INT-106 | Rank removed, history kept | Removing Section Chief (danger confirm) leaves Paolo with no rank, but REQ-H1 still shows *Section Chief* with his signature | Press **Remove** on Section Chief, reopen REQ-H1 | — | ☐ | ☐ | Reliability |  |
+| TC-INT-107 | Moving office clears the rank | When the admin moves a ranked staff member to another office in **Users**, their rank is cleared | Give Paolo a rank again, then move him to ENG in Users | Paolo → ENG | ☐ | ☐ | Reliability |  |
+| TC-INT-108 | No ranks, no change | An office with no review levels behaves exactly as sections D–E: received, then the Head decides | Repeat TC-INT-054 at an office without ranks | Budget Office | ☐ | ☐ | Functional Suitability |  |
+| TC-INT-109 | Hierarchy in the audit log | Every rank added, renamed, moved, removed or assigned appears in **Audit Log** naming who did it | Open **Audit Log** as the admin | — | ☐ | ☐ | Security |  |
+| TC-INT-110 | Review signature privacy | A review signature image is served to signed-in staff only; a logged-out visitor pasting its URL is refused | Copy the review signature URL, log out, paste it | URL from TC-INT-098 | ☐ | ☐ | Security |  |
+
 ## F. Audit trail, history and exposure
 
 | Test Case Scenario ID | Name of the Module Function | Test Case Scenario | Action | Actual Input | Pass | Fail | Product Quality Component | Comments/Suggestion |
@@ -155,7 +183,9 @@ Accounts: `om.head@speedtraqr.com` (Office of the Mayor), `cadm.head@speedtraqr.
 | D. Custody gate | 6 | | | |
 | E. Hop decisions | 16 | | | |
 | F. Audit trail and exposure | 6 | | | |
-| **Total** | **53** | | | |
+| G. Routing choice and RECEIVED stamps | 10 | | | |
+| H. Office hierarchy | 21 | | | |
+| **Total** | **84** | | | |
 
 **Product quality components used** (ISO/IEC 25010): Functional Suitability,
 Performance Efficiency, Compatibility, Usability, Reliability, Security.

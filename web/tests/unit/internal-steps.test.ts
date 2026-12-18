@@ -56,6 +56,7 @@ vi.mock('@/lib/db', () => ({
     users: { findFirst: userFindFirst },
     document_custody_events: { create: custodyCreate },
     document_attachments: { aggregate: attachmentAggregate, create: attachmentCreate },
+    request_step_reviews: { create: (...args: unknown[]) => reviewCreate(...args) },
   },
   toId: (value: bigint | number) => Number(value),
   id: (value: number) => BigInt(value),
@@ -84,7 +85,24 @@ vi.mock('@/lib/domain/internal-events', () => ({
 vi.mock('@/lib/storage', () => ({ privateExists, readPrivate, putPrivate, storePrivate: vi.fn() }));
 vi.mock('@/lib/domain/internal-request-form', () => ({ isRecipientAt }));
 
+// The office hierarchy: its rules (who is Head, whose turn it is) stay real;
+// only the reads and writes behind them are stubbed. By default the office has
+// no review levels, so every decision behaves as it did before they existed.
+const reviewPlanFor = vi.fn();
+const recordBypass = vi.fn();
+const tellTheReviewers = vi.fn();
+const reviewCreate = vi.fn();
+
+vi.mock('@/lib/domain/office-review', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/domain/office-review')>(
+    '@/lib/domain/office-review',
+  );
+
+  return { ...actual, reviewPlanFor, recordBypass, tellTheReviewers };
+});
+
 const steps = await import('@/lib/domain/internal-steps');
+const { buildPlan } = await import('@/lib/domain/office-review');
 
 const TRACKING = 'INT-20261022-ABC123';
 
@@ -152,6 +170,10 @@ beforeEach(() => {
   privateExists.mockResolvedValue(true);
   readPrivate.mockResolvedValue(Buffer.from('png'));
   isRecipientAt.mockResolvedValue(true);
+  reviewPlanFor.mockResolvedValue({ levels: [], current: null, waiting: [], complete: true });
+  recordBypass.mockResolvedValue([]);
+  tellTheReviewers.mockResolvedValue(undefined);
+  reviewCreate.mockResolvedValue({ id: 1n });
   stepCreate.mockResolvedValue({
     id: 12n,
     department_id: 4n,
@@ -412,5 +434,212 @@ describe('finishing and halting', () => {
     await steps.complete(7, actor(), { documentScan: TRACKING });
 
     expect(notify).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * The office hierarchy. The office holding the hop (ACC, id 3) has two review
+ * levels: Section Chief (level 1, held by Rita, id 21) then Division Chief
+ * (level 2, held by Dan, id 22). Sal (id 5) is the office's Head.
+ */
+describe('the office hierarchy', () => {
+  const RANKS = [
+    { id: 31, title: 'Section Chief', level: 1, holderIds: [21], holderNames: ['Rita Reviewer'] },
+    { id: 32, title: 'Division Chief', level: 2, holderIds: [22], holderNames: ['Dan Division'] },
+  ];
+
+  const signed = (rankId: number, title: string, level: number) => ({
+    id: 90 + level,
+    rankId,
+    title,
+    level,
+    status: 'signed',
+    recommendation: 'approve',
+    remarks: null,
+    signaturePath: null,
+    reviewerId: 21,
+    reviewerName: 'Rita Reviewer',
+    actedAt: new Date('2026-10-20T02:00:00Z'),
+  });
+
+  /** Staff with a rank: may not act on internal requests. */
+  function ranked(userId: number, rankId: number): Actor {
+    return actor({ id: userId, name: `User ${userId}`, departmentRankId: rankId, can: () => false });
+  }
+
+  describe('deciding', () => {
+    it('makes a soft copy’s named recipient wait for the levels', async () => {
+      documentFindFirst.mockResolvedValue(paperRequest({ has_hard_copy: false }));
+      currentRequestStep.mockResolvedValue(heldStep({ recipient_id: 40 }));
+      reviewPlanFor.mockResolvedValue(buildPlan(RANKS, [], true));
+
+      const recipient = actor({ id: 40, can: () => false });
+
+      await expect(steps.complete(7, recipient, {})).rejects.toThrow(
+        /Section Chief has not reviewed it yet/,
+      );
+      expect(stepUpdate).not.toHaveBeenCalled();
+    });
+
+    it('lets the named recipient decide once every level has signed', async () => {
+      documentFindFirst.mockResolvedValue(paperRequest({ has_hard_copy: false }));
+      currentRequestStep.mockResolvedValue(heldStep({ recipient_id: 40 }));
+      reviewPlanFor.mockResolvedValue(
+        buildPlan(
+          RANKS,
+          [signed(31, 'Section Chief', 1), signed(32, 'Division Chief', 2)],
+          true,
+        ),
+      );
+
+      await expect(steps.complete(7, actor({ id: 40, can: () => false }), {})).resolves.toEqual({
+        message: 'Marked as done — the request is complete.',
+      });
+    });
+
+    it('lets the Head decide without waiting, and records the levels as bypassed', async () => {
+      const plan = buildPlan(RANKS, [signed(31, 'Section Chief', 1)], true);
+      reviewPlanFor.mockResolvedValue(plan);
+      recordBypass.mockResolvedValue(['Division Chief']);
+
+      await expect(steps.approve(7, actor(), decision)).resolves.toMatchObject({
+        message: expect.stringContaining('Approved'),
+      });
+
+      expect(recordBypass).toHaveBeenCalledWith(11, plan, expect.objectContaining({ id: 5 }));
+      expect(logSystemComment).toHaveBeenCalledWith(
+        7,
+        expect.stringContaining('without waiting for Division Chief review'),
+      );
+    });
+
+    it('records the bypass on a return or a denial too', async () => {
+      reviewPlanFor.mockResolvedValue(buildPlan(RANKS, [], true));
+      recordBypass.mockResolvedValue(['Section Chief', 'Division Chief']);
+
+      await steps.returnToRequester(7, actor(), { documentScan: TRACKING, remarks: 'Wrong form.' });
+
+      expect(recordBypass).toHaveBeenCalledTimes(1);
+      expect(logSystemComment).toHaveBeenCalledWith(
+        7,
+        expect.stringContaining('without waiting for Section Chief and Division Chief review'),
+      );
+    });
+
+    it('never opens a decision to a rank holder', async () => {
+      reviewPlanFor.mockResolvedValue(buildPlan(RANKS, [], true));
+
+      await expect(steps.approve(7, ranked(21, 31), decision)).rejects.toThrow(/unauthorized/i);
+    });
+  });
+
+  describe('signing a review level', () => {
+    const review = { recommendation: 'approve', documentScan: TRACKING };
+
+    beforeEach(() => {
+      reviewPlanFor.mockResolvedValue(buildPlan(RANKS, [], true));
+    });
+
+    it('records the level whose turn it is, with a frozen signature', async () => {
+      await expect(steps.signReview(7, ranked(21, 31), review)).resolves.toEqual({
+        message: 'Signed — it moves up to Division Chief.',
+      });
+
+      expect(reviewCreate).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          request_step_id: 11n,
+          rank_id: 31n,
+          rank_title: 'Section Chief',
+          level: 1,
+          status: 'signed',
+          recommendation: 'approve',
+          reviewer_id: 21n,
+          signature_path: `request-signatures/${TRACKING}-step-11-review-31.png`,
+        }),
+      });
+      expect(putPrivate).toHaveBeenCalledWith(
+        `request-signatures/${TRACKING}-step-11-review-31.png`,
+        expect.anything(),
+        'image/png',
+      );
+      expect(tellTheReviewers).toHaveBeenCalled();
+    });
+
+    it('never moves the request or its status — a review is advice', async () => {
+      await steps.signReview(7, ranked(21, 31), review);
+
+      expect(stepUpdate).not.toHaveBeenCalled();
+      expect(documentUpdate).not.toHaveBeenCalled();
+    });
+
+    it('says the decision is next after the last level', async () => {
+      reviewPlanFor.mockResolvedValue(buildPlan(RANKS, [signed(31, 'Section Chief', 1)], true));
+
+      await expect(steps.signReview(7, ranked(22, 32), review)).resolves.toEqual({
+        message: expect.stringContaining('every review level has signed'),
+      });
+    });
+
+    it('keeps a higher level waiting for the one below it', async () => {
+      await expect(steps.signReview(7, ranked(22, 32), review)).rejects.toThrow(
+        /Section Chief reviews this first\. It reaches you \(Division Chief\)/,
+      );
+      expect(reviewCreate).not.toHaveBeenCalled();
+    });
+
+    it('refuses the Head — they decide instead', async () => {
+      await expect(steps.signReview(7, actor(), review)).rejects.toThrow(/unauthorized/i);
+    });
+
+    it('refuses someone at another office', async () => {
+      await expect(
+        steps.signReview(7, { ...ranked(21, 31), departmentId: 9 } as Actor, review),
+      ).rejects.toThrow(/unauthorized/i);
+    });
+
+    it('waits until the office has received the request', async () => {
+      currentStepHasCustody.mockResolvedValue(false);
+
+      await expect(steps.signReview(7, ranked(21, 31), review)).rejects.toThrow(/take custody/i);
+    });
+
+    it('wants the folder’s QR like any sign-off', async () => {
+      await expect(
+        steps.signReview(7, ranked(21, 31), { recommendation: 'approve' }),
+      ).rejects.toThrow(/scan this request's QR code/i);
+    });
+
+    it('wants a reason for recommending a return or a denial', async () => {
+      await expect(
+        steps.signReview(7, ranked(21, 31), { ...review, recommendation: 'deny' }),
+      ).rejects.toThrow(/explain your recommendation/i);
+      await expect(
+        steps.signReview(7, ranked(21, 31), { ...review, recommendation: 'maybe' }),
+      ).rejects.toThrow(/choose your recommendation/i);
+    });
+
+    it('needs a registered e-signature', async () => {
+      privateExists.mockResolvedValue(false);
+
+      await expect(steps.signReview(7, ranked(21, 31), review)).rejects.toThrow(
+        /register your e-signature/i,
+      );
+    });
+
+    it('keeps the first of two simultaneous signatures at one level', async () => {
+      reviewCreate.mockRejectedValue(Object.assign(new Error('unique'), { code: 'P2002' }));
+
+      await expect(steps.signReview(7, ranked(21, 31), review)).rejects.toThrow(
+        /has just signed this/,
+      );
+    });
+
+    it('says when there is nothing left to sign', async () => {
+      reviewPlanFor.mockResolvedValue(buildPlan([], [], true));
+
+      await expect(steps.signReview(7, ranked(21, 31), review)).rejects.toThrow(
+        /decision is next/,
+      );
+    });
   });
 });

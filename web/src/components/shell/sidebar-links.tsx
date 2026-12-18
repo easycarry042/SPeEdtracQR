@@ -29,6 +29,8 @@ export type NavUser = {
   canManageInventory: boolean;
   canViewReports: boolean;
   canTouchInternal: boolean;
+  /** An office's Supervisor: sets up their office's ranks and review levels. */
+  canManageHierarchy: boolean;
 };
 
 function Row({
@@ -142,6 +144,19 @@ export function SidebarLinks({ user, badges }: { user: NavUser; badges: Badges }
               <span className={LABEL}>Departments</span>
             </Row>
 
+            {/* Every office's ranks and review levels; the page picks the office. */}
+            <Row href={routes.officeHierarchy()} active={on('/hierarchy')}>
+              <span className={GLYPH}>
+                <svg className="sb-icon" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                  <rect x="9" y="3" width="6" height="5" rx="1" />
+                  <rect x="3" y="16" width="6" height="5" rx="1" />
+                  <rect x="15" y="16" width="6" height="5" rx="1" />
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4M6 16v-4h12v4" />
+                </svg>
+              </span>
+              <span className={LABEL}>Office Hierarchy</span>
+            </Row>
+
             <Row href={routes.adminRouteTemplatesIndex()} active={on('/admin/route-templates')}>
               <span className={GLYPH}>
                 <svg className="sb-icon" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
@@ -241,6 +256,22 @@ export function SidebarLinks({ user, badges }: { user: NavUser; badges: Badges }
             </svg>
           </span>
           <span className={LABEL}>Reports</span>
+        </Row>
+      ) : null}
+
+      {/* The Supervisor's own office: who reviews internal requests, in what
+          order, before they decide. */}
+      {user.canManageHierarchy ? (
+        <Row href={routes.officeHierarchy()} active={on('/hierarchy')}>
+          <span className={GLYPH}>
+            <svg className="sb-icon" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+              <rect x="9" y="3" width="6" height="5" rx="1" />
+              <rect x="3" y="16" width="6" height="5" rx="1" />
+              <rect x="15" y="16" width="6" height="5" rx="1" />
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4M6 16v-4h12v4" />
+            </svg>
+          </span>
+          <span className={LABEL}>Office Hierarchy</span>
         </Row>
       ) : null}
     </>

@@ -73,6 +73,7 @@ export async function AuthenticatedPage({
     canViewReports: actor.can('view reports'),
     canTouchInternal:
       actor.can('act on internal requests') || actor.can('create internal requests'),
+    canManageHierarchy: actor.isSupervisor() && actor.departmentId !== null,
   };
 
   const headerUser: HeaderUser = {

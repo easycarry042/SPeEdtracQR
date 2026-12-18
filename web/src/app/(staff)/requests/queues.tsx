@@ -287,6 +287,13 @@ function InternalRow({ row, href }: { row: InboxRow; href: string }) {
                 {row.stepAging ? ` · ${row.stepAging}` : ''}
               </p>
             ) : null}
+            {/* The office's own review levels, when it has them. */}
+            {row.reviewStage ? (
+              <p className={`st-sub${row.reviewIsYours ? ' font-semibold text-status-amber' : ''}`}>
+                {row.reviewIsYours ? 'Your review · ' : 'Review: '}
+                {row.reviewStage}
+              </p>
+            ) : null}
           </>
         ) : (
           '—'

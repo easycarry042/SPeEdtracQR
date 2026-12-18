@@ -17,6 +17,7 @@ import {
 } from '@/lib/domain/document';
 import { isTerminal } from '@/lib/domain/document-status';
 import { internalReceived } from '@/lib/domain/internal-events';
+import { isOfficeHead, reviewPlanFor, tellTheReviewers } from '@/lib/domain/office-review';
 import { canAccessDocument, toDocumentAccessSubject } from '@/lib/domain/scope';
 import type { Actor } from '@/lib/auth/actor';
 
@@ -222,12 +223,32 @@ export async function record(
   );
 
   const appendedOffice = await logDepartmentOntoChain(document, actor, stepBefore);
+  const receivedNow = appendedOffice !== null || (stepBefore !== null && !heldBefore);
 
-  await tellTheFilerItWasReceived(
-    document,
-    actor,
-    appendedOffice !== null || (stepBefore !== null && !heldBefore),
-  );
+  await tellTheFilerItWasReceived(document, actor, receivedNow);
+
+  // The office's hierarchy starts once it has the request: its first review
+  // level hears it is their turn. Only on the receiving scan, not on every
+  // hand-off between desks afterwards.
+  const stepNow = internal && receivedNow ? await currentRequestStep(documentId) : null;
+  const reviewPlan = stepNow ? await reviewPlanFor(stepNow) : null;
+
+  if (stepNow && reviewPlan?.current) {
+    try {
+      await tellTheReviewers(
+        { ...document, id: documentId },
+        { ...stepNow, officeName: stepNow.departmentName },
+        actor.id,
+      );
+    } catch (error) {
+      // A bell that failed must not undo a custody record already written.
+      console.error('[custody] review bell', error);
+    }
+  }
+
+  if (stepNow && reviewPlan?.current && !isOfficeHead(actor, stepNow.department_id)) {
+    return `Received — ${stepNow.departmentName}'s review levels sign next, starting with ${reviewPlan.current.title}.`;
+  }
 
   if (soft) {
     return 'Received — you can now approve, return or deny this request.';

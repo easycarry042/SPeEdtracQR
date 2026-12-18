@@ -7,6 +7,7 @@ import { citizenFacing, internalOnly } from '@/lib/domain/scope';
 import { BOOKING_STATUS, KIND_EQUIPMENT } from '@/lib/domain/lending';
 import { STEP_STATUS } from '@/lib/domain/request-step';
 import { currentRequestStep, currentStepHasCustody, isSoftCopy } from '@/lib/domain/document';
+import { reviewPlansFor } from '@/lib/domain/office-review';
 
 /**
  * The counts on the sidebar's Dashboard, Internal and Resources rows: how many
@@ -102,7 +103,8 @@ async function homeBadge(actor: Actor): Promise<number> {
 /**
  * Internal: a supervisor's internal requests now at their office; a staff
  * member's soft copies sent to them, plus paper folders at their office that
- * nobody has scanned in yet. Both also count requests returned to them for
+ * nobody has scanned in yet, plus — for a rank holder — requests whose office
+ * review level is theirs now. Both also count requests returned to them for
  * revision (the supervisor: any their office filed; staff: their own).
  */
 async function internalBadge(actor: Actor): Promise<number> {
@@ -142,6 +144,8 @@ async function internalBadge(actor: Actor): Promise<number> {
   });
 
   let mine = 0;
+  // Received, and not otherwise theirs: may still be waiting on their rank.
+  const reviewable: Array<{ id: number; department_id: number; status: string }> = [];
 
   for (const candidate of candidates) {
     const documentId = Number(candidate.id);
@@ -152,8 +156,24 @@ async function internalBadge(actor: Actor): Promise<number> {
       continue;
     }
 
-    if (!isSoftCopy(candidate) && !(await currentStepHasCustody(documentId, step))) {
+    const held = await currentStepHasCustody(documentId, step);
+
+    if (!isSoftCopy(candidate) && !held) {
       mine++;
+      continue;
+    }
+
+    if (step && held && actor.departmentRankId !== null) {
+      reviewable.push({ id: step.id, department_id: step.department_id, status: step.status });
+    }
+  }
+
+  // A rank holder: the requests whose review level is theirs right now.
+  if (reviewable.length > 0) {
+    for (const plan of (await reviewPlansFor(reviewable)).values()) {
+      if (plan.current?.holderIds.includes(actor.id)) {
+        mine++;
+      }
     }
   }
 

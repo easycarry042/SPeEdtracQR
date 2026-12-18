@@ -76,6 +76,7 @@ model departments {
   request_types        request_types[]
   route_template_steps route_template_steps[]
   users                users[]
+  ranks                department_ranks[]
 }
 
 model document_attachments {
@@ -325,6 +326,7 @@ model request_steps {
   department     departments @relation(fields: [department_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "request_steps_department_id_foreign")
   document       documents   @relation(fields: [document_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "request_steps_document_id_foreign")
   recipient      users?      @relation("request_steps_recipient_idTousers", fields: [recipient_id], references: [id], onUpdate: NoAction, map: "request_steps_recipient_id_foreign")
+  reviews        request_step_reviews[]
 
   @@index([acted_by], map: "request_steps_acted_by_index")
   @@index([department_id], map: "request_steps_department_id_index")
@@ -475,6 +477,7 @@ model users {
   avatar_path             String?                   @db.VarChar(255)
   department_id           BigInt?
   signature_path          String?                   @db.VarChar(255)
+  department_rank_id      BigInt?
   password                String                    @db.VarChar(255)
   remember_token          String?                   @db.VarChar(100)
   identity_code           String?                   @unique(map: "users_identity_code_unique") @db.VarChar(40)
@@ -501,8 +504,59 @@ model users {
   staff_highlights        staff_highlights[]
   handledRequestTypes     request_type_handlers[]
   department              departments?              @relation(fields: [department_id], references: [id], onUpdate: NoAction, map: "users_department_id_foreign")
+  rank                    department_ranks?         @relation(fields: [department_rank_id], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "users_department_rank_id_foreign")
+  officeReviews           request_step_reviews[]
 
   @@index([department_id], map: "users_department_id_index")
+  @@index([department_rank_id], map: "users_department_rank_id_index")
+}
+
+/// A rank inside one office (Section Chief, Division Chief…), set by the
+/// office's Supervisor or a super admin. `level` orders them: 1 reviews first,
+/// the highest number reviews last, and the Head of Department sits above all
+/// of them. A rank with `reviews_internal` is a required review level: an
+/// internal request at this office is reviewed and e-signed there before the
+/// office decides (the Head may decide without waiting).
+model department_ranks {
+  id               BigInt                 @id @default(autoincrement())
+  department_id    BigInt
+  title            String                 @db.VarChar(100)
+  level            Int                    @db.SmallInt
+  reviews_internal Boolean                @default(true)
+  created_at       DateTime?              @db.Timestamp(0)
+  updated_at       DateTime?              @db.Timestamp(0)
+  department       departments            @relation(fields: [department_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "department_ranks_department_id_foreign")
+  users            users[]
+  reviews          request_step_reviews[]
+
+  @@index([department_id, level], map: "department_ranks_department_id_level_index")
+}
+
+/// One review level's sign-off on one hop of an internal request: who reviewed
+/// it, what they recommended, and the e-signature frozen at that moment. The
+/// rank's title and level are copied in, so renaming or deleting a rank later
+/// never rewrites the record. `bypassed` rows record the levels still unsigned
+/// when the Head of Department decided.
+model request_step_reviews {
+  id              BigInt            @id @default(autoincrement())
+  request_step_id BigInt
+  rank_id         BigInt?
+  rank_title      String            @db.VarChar(100)
+  level           Int               @db.SmallInt
+  status          String            @db.VarChar(20)
+  recommendation  String?           @db.VarChar(20)
+  remarks         String?           @db.VarChar(500)
+  signature_path  String?           @db.VarChar(255)
+  reviewer_id     BigInt?
+  acted_at        DateTime?         @db.Timestamp(0)
+  created_at      DateTime?         @db.Timestamp(0)
+  updated_at      DateTime?         @db.Timestamp(0)
+  step            request_steps     @relation(fields: [request_step_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "request_step_reviews_request_step_id_foreign")
+  rank            department_ranks? @relation(fields: [rank_id], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "request_step_reviews_rank_id_foreign")
+  reviewer        users?            @relation(fields: [reviewer_id], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "request_step_reviews_reviewer_id_foreign")
+
+  @@unique([request_step_id, rank_id], map: "request_step_reviews_step_rank_unique")
+  @@index([reviewer_id], map: "request_step_reviews_reviewer_id_index")
 }
 
 /// Fixed-window request counters for the public endpoints (Laravel's
@@ -519,6 +573,7 @@ model email_verifications {
 
   @@index([expires_at], map: "email_verifications_expires_at_index")
 }
+
 model rate_limits {
   key      String   @id @db.VarChar(191)
   hits     Int

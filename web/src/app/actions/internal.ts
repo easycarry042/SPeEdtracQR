@@ -11,8 +11,8 @@ import { placementNumber } from '@/lib/domain/qr-stamp';
 import { ROUTE_THROUGH, isRouteMode } from '@/lib/domain/internal-route-plan';
 
 /**
- * The internal request write paths: receiving a folder, the four hop decisions,
- * and the filing office's resend / withdraw.
+ * The internal request write paths: receiving a folder, a review level signing
+ * off, the four hop decisions, and the filing office's resend / withdraw.
  *
  * Same contract as the citizen review actions — `{ ok, message }` rather than a
  * thrown error — because every one of these is refused for a reason the person
@@ -103,6 +103,19 @@ export async function returnStep(
   const actor = await currentActor();
 
   return run(() => steps.returnToRequester(documentId, actor, input));
+}
+
+/**
+ * A review level signs off (office hierarchy). Who may is re-checked inside
+ * `signReview`: the rank whose turn it is, at the office holding the request.
+ */
+export async function reviewStep(
+  documentId: number,
+  input: steps.ReviewInput,
+): Promise<InternalResult> {
+  const actor = await currentActor();
+
+  return run(() => steps.signReview(documentId, actor, input));
 }
 
 /** Resend carries an optional revised scan, so it posts a FormData. */

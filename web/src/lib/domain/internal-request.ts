@@ -20,16 +20,28 @@ import { activeDepartments, recipients, type FormDepartment, type FormRecipient 
 import { ensureStampedCopy, isStampable, isStampedPath } from '@/lib/domain/qr-stamp';
 import { officeStampCode } from '@/lib/domain/office-stamp';
 import { privateExists } from '@/lib/storage';
+import {
+  EMPTY_PLAN,
+  canSignCurrentLevel,
+  isOfficeHead,
+  ownLevelLater,
+  planView,
+  reviewPlansFor,
+  waitingOnReview,
+} from '@/lib/domain/office-review';
+import type { ReviewLevelView } from '@/lib/domain/office-review-kinds';
 import type { Actor } from '@/lib/auth/actor';
 
 /**
  * One internal request, as its page needs it: the chain, the scan trail, and
- * which of the three panels this viewer gets — receive, decide, or revise.
+ * which panel this viewer gets — receive, review (their rank's turn in the
+ * office's hierarchy), decide, or revise.
  *
  * Port of `InternalRequestController@show`. Receiving comes first and deciding
  * waits on it: anyone at the holding office may scan a paper folder in, but
  * only the office's supervisor (or a soft copy's named recipient) approves,
- * returns, denies or completes.
+ * returns, denies or completes — after the office's review levels have signed,
+ * unless the supervisor (the Head) decides without waiting.
  */
 export type ChainRow = {
   id: number;
@@ -46,6 +58,8 @@ export type ChainRow = {
   recipient: string | null;
   remarks: string | null;
   signatureUrl: string | null;
+  /** The office's review levels on this hop (office hierarchy). */
+  reviews: ReviewLevelView[];
 };
 
 export type InternalRequestDetail = {
@@ -86,8 +100,26 @@ export type InternalRequestDetail = {
   /** The hop queued when the request was filed, if any — it answers "where next". */
   queuedNext: { office: string; officeCode: string } | null;
   returnedStep: { office: string | null; actedBy: string | null; remarks: string | null } | null;
+  /** May act on the hop at all (its office's Head, or a soft copy's recipient). */
   canAct: boolean;
+  /** May decide now: acts on it, and either is the Head or every level signed. */
+  canDecide: boolean;
   canReceive: boolean;
+  /**
+   * The office's review levels on the open hop. `isHead`: this viewer decides
+   * without waiting; `evaluateAs`: the level this viewer signs now, if it is
+   * their turn; `laterAs`: their own level, still behind someone else's.
+   */
+  review: {
+    levels: ReviewLevelView[];
+    current: string | null;
+    waiting: number;
+    isHead: boolean;
+    evaluateAs: string | null;
+    nextAfterEvaluation: string | null;
+    laterAs: string | null;
+  };
+  canEvaluate: boolean;
   canRevise: boolean;
   hasCustody: boolean;
   /** Approving affixes a signature, so the panel says when there is none to affix. */
@@ -200,6 +232,7 @@ export async function internalRequestDetail(
         remarks: true,
         signature_path: true,
         recipient_id: true,
+        department_id: true,
         department: { select: { name: true, code: true } },
         actor: { select: { name: true } },
         recipient: { select: { name: true } },
@@ -215,7 +248,17 @@ export async function internalRequestDetail(
 
   const hasCustody = await currentStepHasCustody(documentId, step);
 
+  // Every hop's ladder in one read: the open hop's live, the closed ones as
+  // recorded.
+  const plans = await reviewPlansFor(
+    steps.map((row) => ({ id: toId(row.id), department_id: toId(row.department_id), status: row.status })),
+  );
+  const plan = step ? (plans.get(step.id) ?? EMPTY_PLAN) : EMPTY_PLAN;
+
   const canAct = canActOnCurrentStep(document, step, actor);
+  const canDecide = canAct && step !== null && waitingOnReview(actor, step, plan) === null;
+  const canEvaluate = step !== null && canSignCurrentLevel(actor, step, plan);
+  const laterLevel = ownLevelLater(actor, plan);
   const canReceive = canReceiveCurrentStep(document, step, actor);
   const canRevise = canBeRevisedBy(
     {
@@ -240,7 +283,7 @@ export async function internalRequestDetail(
 
   // Only offered where a decision can actually be made, so the page does not
   // load every office's staff list for a read-only viewer.
-  const needsForwardOptions = canAct && hasCustody && queued === null;
+  const needsForwardOptions = canDecide && hasCustody && queued === null;
   const forwardDepartments = needsForwardOptions
     ? (await activeDepartments()).filter((office) => office.id !== step?.department_id)
     : [];
@@ -287,6 +330,10 @@ export async function internalRequestDetail(
         remarks: row.remarks,
         // The frozen signature affixed at approval, served to staff only.
         signatureUrl: row.signature_path ? routes.requestsStepsSignature(toId(row.id)) : null,
+        reviews: planView(
+          plans.get(toId(row.id)) ?? EMPTY_PLAN,
+          row.status !== STEP_STATUS.Current || hasCustody,
+        ),
       };
     }),
     custodyTrail: trail,
@@ -324,7 +371,18 @@ export async function internalRequestDetail(
         }
       : null,
     canAct,
+    canDecide,
     canReceive,
+    review: {
+      levels: planView(plan, hasCustody),
+      current: plan.current?.title ?? null,
+      waiting: plan.waiting.length,
+      isHead: step !== null && isOfficeHead(actor, step.department_id),
+      evaluateAs: canEvaluate ? (plan.current?.title ?? null) : null,
+      nextAfterEvaluation: canEvaluate ? (plan.waiting[1]?.title ?? null) : null,
+      laterAs: laterLevel?.title ?? null,
+    },
+    canEvaluate,
     canRevise,
     hasCustody,
     hasSignature: await privateExists(signerRow?.signature_path ?? null),

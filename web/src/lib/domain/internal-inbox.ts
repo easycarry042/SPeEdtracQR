@@ -4,7 +4,8 @@ import { forHumans, formatNaive, now, toDateString } from '@/lib/time';
 import type { Actor } from '@/lib/auth/actor';
 import { DocumentStatus, activeValues } from '@/lib/domain/document-status';
 import { ORIGIN_INTERNAL } from '@/lib/domain/scope';
-import { STEP_STATUS } from '@/lib/domain/request-step';
+import { STEP_STATUS, type RequestStepRow } from '@/lib/domain/request-step';
+import { reviewPlansFor } from '@/lib/domain/office-review';
 import {
   currentRequestStep,
   currentStepHasCustody,
@@ -41,6 +42,10 @@ export type InboxRow = {
   stepStale?: boolean;
   recipient: string | null;
   received: boolean;
+  /** Where it is in the holding office's review levels ("Section Chief · 1 of 2"). */
+  reviewStage?: string | null;
+  /** It is this viewer's review level's turn. */
+  reviewIsYours?: boolean;
 };
 
 export type Inbox = {
@@ -78,6 +83,10 @@ type Source = {
 };
 
 async function toRow(source: Source): Promise<InboxRow> {
+  return (await toRowWithStep(source)).row;
+}
+
+async function toRowWithStep(source: Source): Promise<{ row: InboxRow; step: RequestStepRow | null }> {
   const documentId = toId(source.id);
   const step = await currentRequestStep(documentId);
   const received = await currentStepHasCustody(documentId, step);
@@ -85,7 +94,7 @@ async function toRow(source: Source): Promise<InboxRow> {
   const stale =
     startedAt !== null && Math.abs(now().getTime() - startedAt.getTime()) / 3_600_000 >= 48;
 
-  return {
+  const row: InboxRow = {
     id: documentId,
     tracking: source.tracking_number,
     purpose: source.purpose,
@@ -113,6 +122,38 @@ async function toRow(source: Source): Promise<InboxRow> {
     recipient: step?.recipientName ?? null,
     received,
   };
+
+  return { row, step };
+}
+
+/**
+ * The rows waiting at an office, with where each stands in that office's
+ * review levels — read in one go for the whole list.
+ */
+async function awaitingRows(sources: Source[], actor: Actor): Promise<InboxRow[]> {
+  const built = await Promise.all(sources.map(toRowWithStep));
+  const open = built.flatMap(({ row, step }) =>
+    step && row.received
+      ? [{ id: step.id, department_id: step.department_id, status: step.status }]
+      : [],
+  );
+  const plans = await reviewPlansFor(open);
+
+  return built.map(({ row, step }) => {
+    const plan = step ? plans.get(step.id) : undefined;
+
+    if (!plan?.current) {
+      return row;
+    }
+
+    const counted = plan.levels.filter((level) => level.state !== 'vacant');
+
+    return {
+      ...row,
+      reviewStage: `${plan.current.title} reviewing · ${counted.indexOf(plan.current) + 1} of ${counted.length}`,
+      reviewIsYours: plan.current.holderIds.includes(actor.id),
+    };
+  });
 }
 
 export async function inboxFor(actor: Actor, search = ''): Promise<Inbox> {
@@ -147,7 +188,7 @@ export async function inboxFor(actor: Actor, search = ''): Promise<Inbox> {
 
     return {
       departmentName: null,
-      awaiting: await Promise.all(awaiting.map(toRow)),
+      awaiting: await awaitingRows(awaiting, actor),
       filed: [],
       closed: await Promise.all(closed.map(toRow)),
       search: trimmed,
@@ -195,7 +236,7 @@ export async function inboxFor(actor: Actor, search = ''): Promise<Inbox> {
 
   return {
     departmentName: actor.departmentName,
-    awaiting: await Promise.all(awaiting.map(toRow)),
+    awaiting: await awaitingRows(awaiting, actor),
     filed: await Promise.all(filed.map(toRow)),
     closed: await Promise.all(closed.map(toRow)),
     search: trimmed,

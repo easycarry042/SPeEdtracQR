@@ -57,7 +57,7 @@ vi.mock('@/lib/db', () => ({
 }));
 
 vi.mock('@/lib/auth/password', () => ({ hashPassword }));
-vi.mock('@/lib/auth/rbac', () => ({ MODEL_TYPE: 'App\\Models\\User' }));
+vi.mock('@/lib/auth/rbac', () => ({ MODEL_TYPE: 'App\\Models\\User', ROLE_STAFF: 'staff' }));
 vi.mock('@/lib/domain/staff-load', () => ({ forUsers: staffLoad }));
 
 const {

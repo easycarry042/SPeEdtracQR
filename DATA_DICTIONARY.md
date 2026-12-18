@@ -24,8 +24,12 @@ the `document_custody_events` table maintains a chain-of-custody trail recording
 of a document, when, and whether custody was captured by QR scan or by a justified manual override.
 Requests that require multi-office clearance are routed through the `request_steps` table, which
 holds the ordered approval sequence, the acting officer, the e-signature applied, and the remarks
-behind any return or denial. Reservations of facilities and equipment are recorded in the `bookings`
-table, and notable staff accomplishments are surfaced through the `staff_highlights` table.
+behind any return or denial. Inside each office, an internal request may also climb that office's
+staff hierarchy before the office decides: `department_ranks` defines each office's ranks and which
+of them are review levels, and `request_step_reviews` records each level's recommendation and
+e-signature on a hop — or that the Head of Department decided without waiting for it.
+Reservations of facilities and equipment are recorded in the `bookings` table, and notable staff
+accomplishments are surfaced through the `staff_highlights` table.
 
 The behaviour of these transactions is governed by a set of reference and configuration tables. The
 `departments` table defines the various City Government offices, while the `request_types` table
@@ -164,6 +168,19 @@ respectively.
 | request_steps | signature_path | varchar(255) | Storage path of the approver's e-signature image applied at this step. |
 | request_steps | created_at | timestamp | When the step was created. |
 | request_steps | updated_at | timestamp | When the step was last modified. |
+| request_step_reviews | id | bigint unsigned | Primary key of one review level's record on one hop of an internal request (office hierarchy). |
+| request_step_reviews | request_step_id | bigint unsigned | Foreign key to `request_steps.id` — the hop that was reviewed. |
+| request_step_reviews | rank_id | bigint unsigned | Foreign key to `department_ranks.id` — the review level; set to null if the rank is later removed. Unique together with `request_step_id`. |
+| request_step_reviews | rank_title | varchar(100) | The rank's name when the record was made, kept so renaming or removing the rank never rewrites history. |
+| request_step_reviews | level | smallint | The rank's level when the record was made. |
+| request_step_reviews | status | varchar(20) | `signed` (the rank holder reviewed and e-signed) or `bypassed` (the Head of Department decided while this level was still unsigned). |
+| request_step_reviews | recommendation | varchar(20) | The reviewer's advice to the Head: `approve`, `return` or `deny`. Null for a bypassed level. |
+| request_step_reviews | remarks | varchar(500) | The reviewer's note; required when recommending a return or a denial. |
+| request_step_reviews | signature_path | varchar(255) | Storage path of the reviewer's e-signature, frozen at the moment of signing. |
+| request_step_reviews | reviewer_id | bigint unsigned | Foreign key to `users.id` — who signed; for a bypassed level, the Head who decided. |
+| request_step_reviews | acted_at | timestamp | When the level was signed or bypassed. |
+| request_step_reviews | created_at | timestamp | When the record was created. |
+| request_step_reviews | updated_at | timestamp | When the record was last modified. |
 | bookings | id | bigint unsigned | Primary key of the resource reservation. |
 | bookings | document_id | bigint unsigned | Foreign key to `documents.id` — the booking request this reservation fulfils. |
 | bookings | resource_id | bigint unsigned | Foreign key to `resources.id` — the facility or equipment reserved. |
@@ -193,6 +210,13 @@ respectively.
 | departments | is_active | tinyint(1) | Boolean flag; when false the department is retired and cannot receive new requests. |
 | departments | created_at | timestamp | When the department was created. |
 | departments | updated_at | timestamp | When the department was last modified. |
+| department_ranks | id | bigint unsigned | Primary key of a rank inside one office (e.g. Section Chief, Division Chief). |
+| department_ranks | department_id | bigint unsigned | Foreign key to `departments.id` — the office whose ladder this rank belongs to. Deleting the office deletes its ranks. |
+| department_ranks | title | varchar(100) | The rank's name, unique within its office. The Head of Department is not a rank. |
+| department_ranks | level | smallint | Order on the office's ladder: 1 is the most junior and reviews first; the highest number is the most senior, just below the Head. |
+| department_ranks | reviews_internal | boolean | Whether this rank is a review level: internal requests at the office are reviewed and e-signed at this level before the office decides. |
+| department_ranks | created_at | timestamp | When the rank was created. |
+| department_ranks | updated_at | timestamp | When the rank was last modified. |
 | request_types | id | bigint unsigned | Primary key of the service or document type offered. |
 | request_types | name | varchar(255) | Unique public-facing name of the service (e.g. Business Permit). |
 | request_types | kind | varchar(255) | Category of service: `document`, `booking`, `equipment`, or `service`. |
@@ -245,6 +269,7 @@ respectively.
 | users | is_active | tinyint(1) | Boolean flag; when false the account is disabled and cannot sign in. |
 | users | department_id | bigint unsigned | Foreign key to `departments.id` — the office the user belongs to; scopes what records they may view. |
 | users | signature_path | varchar(255) | Storage path of the user's e-signature image applied when approving steps. |
+| users | department_rank_id | bigint unsigned | Foreign key to `department_ranks.id` — the person's rank in their office, if any. Only staff hold ranks; cleared when they change office or role. |
 | users | password | varchar(255) | Bcrypt hash of the account password. Never stored in plain text. |
 | users | remember_token | varchar(100) | Token supporting the "remember me" persistent login. |
 | users | identity_code | varchar(40) | Unique staff identity code encoded in the user's badge QR. |

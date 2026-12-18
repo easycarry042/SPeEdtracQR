@@ -1,7 +1,7 @@
 import { db, id, toId } from '@/lib/db';
 import { now } from '@/lib/time';
 import { hashPassword } from '@/lib/auth/password';
-import { MODEL_TYPE } from '@/lib/auth/rbac';
+import { MODEL_TYPE, ROLE_STAFF } from '@/lib/auth/rbac';
 import { ActionError } from '@/lib/domain/status-actions';
 import { forUsers as staffLoad, type Load } from '@/lib/domain/staff-load';
 import type { Actor } from '@/lib/auth/actor';
@@ -263,6 +263,8 @@ export async function createUser(input: UserInput): Promise<{ message: string }>
         is_active: true,
         deleted_at: null,
         department_id: departmentId === null ? null : id(departmentId),
+        // Back as a new hire: an old rank is not carried over.
+        department_rank_id: null,
         updated_at: now(),
       },
     });
@@ -302,12 +304,17 @@ export async function updateUser(
 
   const { name, email, role, departmentId } = await validate(input, userId, false);
 
+  // A rank belongs to one office's ladder and only staff hold one (a Supervisor
+  // is a Head, above every rank): moving offices or roles leaves it behind.
+  const keepsRank = existing.departmentId === departmentId && role === ROLE_STAFF;
+
   await db.users.update({
     where: { id: id(userId) },
     data: {
       name,
       email,
       department_id: departmentId === null ? null : id(departmentId),
+      ...(keepsRank ? {} : { department_rank_id: null }),
       ...((input.password ?? '') === ''
         ? {}
         : { password: await hashPassword(input.password as string) }),

@@ -167,6 +167,11 @@ export const routes = {
   requestsStepsComplete: (documentId: number | string) =>
     `/requests/${seg(documentId)}/steps/complete`,
   requestsStepsSignature: (stepId: number | string) => `/request-steps/${seg(stepId)}/signature`,
+  /** A review level's frozen e-signature on one hop (office hierarchy). */
+  requestStepReviewSignature: (reviewId: number | string) =>
+    `/request-step-reviews/${seg(reviewId)}/signature`,
+  /** An office's ranks and review levels; super admins pick the office. */
+  officeHierarchy: (q?: Params) => withQuery('/hierarchy', q),
 
   /* ── Scan / look up ──────────────────────────────────────────────────── */
   scanIndex: (q?: Params) => withQuery('/scan', q),

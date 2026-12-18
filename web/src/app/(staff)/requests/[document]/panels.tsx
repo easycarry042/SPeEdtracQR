@@ -12,6 +12,13 @@ import { renderPdfUrlToCanvas } from '@/lib/client/pdf-preview';
 import { DownloadQrButton } from '@/components/download-qr-button';
 import { QrPreviewFrame } from '@/components/qr-preview-frame';
 import { StampPlacer, type StampChoice } from './stamp-placer';
+import { ReviewLadder } from './review-ladder';
+import {
+  HEAD_TITLE,
+  RECOMMENDATIONS,
+  RECOMMENDATION_CHOICE,
+  type Recommendation,
+} from '@/lib/domain/office-review-kinds';
 import {
   approveStep,
   completeStep,
@@ -19,6 +26,7 @@ import {
   receiveRequest,
   resendRequest,
   returnStep,
+  reviewStep,
   withdrawRequest,
   type InternalResult,
 } from '@/app/actions/internal';
@@ -436,17 +444,32 @@ export function QrTile({
 /**
  * The panels beside an internal request:
  *  - Receive it (when custody hasn't been recorded yet for this hop);
- *  - Decide on it (for supervisors or named recipients once custody is held);
- *  - Custody status (for office staff holding custody while awaiting supervisor review);
+ *  - Review it (a rank holder, when it is their review level's turn);
+ *  - Decide on it (the Head at any time; a named recipient once every review
+ *    level has signed — custody held either way);
+ *  - Custody status (office staff holding custody while awaiting the review or
+ *    the decision);
  *  - Revise or withdraw it (when returned to the filing office).
  */
 export function RequestPanels({ detail }: { detail: InternalRequestDetail }) {
-  const showReceive = detail.canReceive && detail.currentStep !== null && !detail.hasCustody;
-  const showDecision = detail.canAct && detail.currentStep !== null && detail.hasCustody;
-  const showCustodyStatus = detail.canReceive && detail.currentStep !== null && detail.hasCustody && !detail.canAct;
+  const open = detail.currentStep !== null;
+  const showReceive = detail.canReceive && open && !detail.hasCustody;
+  // The office's hierarchy: a review level whose turn it is signs first; only
+  // the Head (or, once every level has signed, a named recipient) decides.
+  const showEvaluate = detail.canEvaluate && open && detail.hasCustody;
+  const showDecision = detail.canDecide && open && detail.hasCustody;
+  const showCustodyStatus =
+    open &&
+    detail.hasCustody &&
+    !detail.canDecide &&
+    (detail.canReceive || detail.canAct || detail.review.laterAs !== null);
 
   if (showReceive) {
     return <ReceiveCard detail={detail} />;
+  }
+
+  if (showEvaluate) {
+    return <EvaluateCard detail={detail} />;
   }
 
   if (showDecision) {
@@ -528,6 +551,10 @@ function ReceiveCard({ detail }: { detail: InternalRequestDetail }) {
   const { pending, error, notice, run, setError } = useAction();
   const [scanning, setScanning] = useState(false);
   const [reading, setReading] = useState(false);
+  // The office's review levels that sign once it is received.
+  const levelsAhead = detail.review.levels
+    .filter((level) => level.state === 'waiting')
+    .map((level) => level.title);
   const [manualOpen, setManualOpen] = useState(false);
   const [reason, setReason] = useState('');
 
@@ -690,9 +717,16 @@ function ReceiveCard({ detail }: { detail: InternalRequestDetail }) {
               done: false,
             },
             {
-              label: detail.canAct
-                ? 'Review it, then approve, return or deny it'
-                : 'Your supervisor reviews it and decides',
+              label:
+                levelsAhead.length === 0
+                  ? detail.canAct
+                    ? 'Review it, then approve, return or deny it'
+                    : 'Your supervisor reviews it and decides'
+                  : detail.review.isHead
+                    ? `${levelsAhead.join(', then ')} review it; you decide — and may without waiting`
+                    : `${levelsAhead.join(', then ')} review and sign it, then ${
+                        detail.canAct ? 'you decide' : 'your supervisor decides'
+                      }`,
               done: false,
             },
           ]}
@@ -883,6 +917,7 @@ function ReceiveCard({ detail }: { detail: InternalRequestDetail }) {
  */
 function CustodyStatusCard({ detail }: { detail: InternalRequestDetail }) {
   const { pending, error, notice, run, setError } = useAction();
+  const reviewsLeft = detail.review.levels.filter((level) => level.state === 'waiting');
   const [scanning, setScanning] = useState(false);
   const [reading, setReading] = useState(false);
   const [reScanOpen, setReScanOpen] = useState(false);
@@ -1029,16 +1064,40 @@ function CustodyStatusCard({ detail }: { detail: InternalRequestDetail }) {
         <NextSteps
           steps={[
             { label: detail.isSoftCopy ? 'Received' : 'Document received', done: true },
+            // The office's review levels still to sign, in order.
+            ...reviewsLeft.map((level, index) => ({
+              label: `${level.title} reviews and signs`,
+              hint:
+                level.title === detail.review.laterAs
+                  ? 'That is your level — you are told when it is your turn.'
+                  : level.holders.length > 0
+                    ? level.holders.join(', ')
+                    : undefined,
+              done: false,
+              waiting: index === 0,
+            })),
             {
               label: detail.currentStep?.recipient
                 ? `${detail.currentStep.recipient} reviews it and decides`
                 : "Your office's supervisor reviews it and decides",
-              hint: 'Nothing more for you to do here — they approve, return or deny it.',
+              hint:
+                detail.canAct && reviewsLeft.length > 0
+                  ? 'That is you — once every review level has signed. You are told when they have.'
+                  : 'Nothing more for you to do here — they approve, return or deny it.',
               done: false,
-              waiting: true,
+              waiting: reviewsLeft.length === 0,
             },
           ]}
         />
+
+        {detail.review.levels.length > 0 ? (
+          <div>
+            <p className="gate-claim-label">Office review</p>
+            <div className="mt-1.5">
+              <ReviewLadder levels={detail.review.levels} headRow />
+            </div>
+          </div>
+        ) : null}
 
         <div className="dm-callout dm-callout-green" role="status">
           <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true">
@@ -1057,8 +1116,9 @@ function CustodyStatusCard({ detail }: { detail: InternalRequestDetail }) {
         </div>
 
         <p className="text-base text-ink-soft">
-          This request has been verified and received by your office. Official sign-off (approval,
-          return for revision, or completion) rests with your department supervisor.
+          {reviewsLeft.length > 0
+            ? `This request has been received by your office and is climbing its review levels. Each level recommends and signs; the ${HEAD_TITLE} decides, and may decide without waiting.`
+            : 'This request has been verified and received by your office. Official sign-off (approval, return for revision, or completion) rests with your department supervisor.'}
         </p>
 
         <div className="rounded-xl border border-hairline bg-[#f8faf9] p-3 space-y-2.5">
@@ -1237,29 +1297,49 @@ function CustodyStatusCard({ detail }: { detail: InternalRequestDetail }) {
   );
 }
 
-type Mode = 'approve' | 'done' | 'return' | 'deny';
-
-/** The office holding the request decides. Four actions, one form. */
-function DecisionCard({ detail }: { detail: InternalRequestDetail }) {
-  const { pending, error, notice, run, setError } = useAction();
-  const [mode, setMode] = useState<Mode>('approve');
-  const [remarks, setRemarks] = useState('');
-  const [denyAck, setDenyAck] = useState(false);
-  const [nextDepartment, setNextDepartment] = useState('');
-  const [nextRecipient, setNextRecipient] = useState('');
+/**
+ * The folder's own QR, so a sign-off is made with the paper in front of the
+ * signer. The office's decision and a review level both use it, with the same
+ * rules the server applies: a code this system issued, and this request's. A
+ * written reason stands in when the QR cannot be read; the server audits it.
+ *
+ * The parent holds what is sent (the payload, the reason); the camera and the
+ * reading state live here.
+ */
+function FolderQrConfirm({
+  detail,
+  readerId,
+  focused,
+  pending,
+  error,
+  setError,
+  payload,
+  setPayload,
+  manualOpen,
+  setManualOpen,
+  override,
+  setOverride,
+}: {
+  detail: InternalRequestDetail;
+  readerId: string;
+  focused: boolean;
+  pending: boolean;
+  error: string | null;
+  setError: (message: string | null) => void;
+  payload: string;
+  setPayload: (value: string) => void;
+  manualOpen: boolean;
+  setManualOpen: (open: boolean) => void;
+  override: string;
+  setOverride: (value: string) => void;
+}) {
   const [scanning, setScanning] = useState(false);
   const [reading, setReading] = useState(false);
-  const [payload, setPayload] = useState('');
-  const [manualOpen, setManualOpen] = useState(false);
-  const [override, setOverride] = useState('');
-  // The stamp is optional: the office ticks it when it wants one.
-  const [stampWanted, setStampWanted] = useState(false);
-  const [stampChoice, setStampChoice] = useState<StampChoice | null>(null);
 
   const expected = detail.trackingNumber.toUpperCase();
-  const people = nextDepartment ? (detail.forwardRecipients[Number(nextDepartment)] ?? []) : [];
+  const overrideId = readerId === 'folderReader' ? 'scan-override' : `${readerId}-override`;
 
-  const acceptDecisionScan = (decoded: string): boolean => {
+  const acceptScan = (decoded: string): boolean => {
     const scanned = SpeedQr.extractTracking(decoded);
 
     if (!scanned) {
@@ -1276,7 +1356,7 @@ function DecisionCard({ detail }: { detail: InternalRequestDetail }) {
     return true;
   };
 
-  const snipForDecision = async (snipMode: SpeedQr.SnipMode): Promise<void> => {
+  const snip = async (snipMode: SpeedQr.SnipMode): Promise<void> => {
     if (pending) {
       return;
     }
@@ -1297,8 +1377,6 @@ function DecisionCard({ detail }: { detail: InternalRequestDetail }) {
       }
     }
 
-    let accepted = false;
-
     try {
       const decoded = await SpeedQr.scanFromScreen(snipMode);
 
@@ -1308,7 +1386,7 @@ function DecisionCard({ detail }: { detail: InternalRequestDetail }) {
       }
 
       setReading(true);
-      accepted = acceptDecisionScan(decoded);
+      acceptScan(decoded);
     } catch (err) {
       setError(
         err instanceof Error
@@ -1321,7 +1399,7 @@ function DecisionCard({ detail }: { detail: InternalRequestDetail }) {
     }
   };
 
-  const readFileForDecision = async (file: File | null | undefined): Promise<void> => {
+  const readFile = async (file: File | null | undefined): Promise<void> => {
     if (!file || pending) {
       return;
     }
@@ -1331,51 +1409,11 @@ function DecisionCard({ detail }: { detail: InternalRequestDetail }) {
 
     try {
       const decoded = await SpeedQr.decodeImage(file);
-      acceptDecisionScan(decoded);
+      acceptScan(decoded);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No QR code was found in that picture.');
     } finally {
       setReading(false);
-    }
-  };
-
-  const input = {
-    remarks: remarks.trim() || null,
-    documentScan: payload || null,
-    scanOverrideReason: override.trim() || null,
-    nextDepartmentId: nextDepartment ? Number(nextDepartment) : null,
-    nextRecipientId: nextRecipient ? Number(nextRecipient) : null,
-    stamp: mode === 'approve' && stampWanted && detail.stampTarget ? stampChoice : null,
-  };
-
-  const submit = (): void => {
-    if (mode === 'approve') {
-      void run(() => approveStep(detail.id, input), {
-        title: 'Approve and sign this step?',
-        message: input.stamp
-          ? 'Your e-signature is placed on it, your office’s RECEIVED stamp goes on a new copy of the file, and the request moves to the next office.'
-          : 'Your e-signature is placed on it and the request moves to the next office.',
-        confirmLabel: 'Approve & sign',
-      });
-    } else if (mode === 'done') {
-      void run(() => completeStep(detail.id, input), {
-        title: 'Mark this request as done?',
-        message: 'This completes the request. The filing office is told.',
-        confirmLabel: 'Mark as done',
-      });
-    } else if (mode === 'return') {
-      void run(() => returnStep(detail.id, input), {
-        title: 'Return this request for revision?',
-        message: 'It goes back to the office that filed it.',
-        confirmLabel: 'Return',
-      });
-    } else {
-      void run(() => denyStep(detail.id, input), {
-        title: 'Deny this request?',
-        message: 'Denying ends the request for good.',
-        confirmLabel: 'Deny request',
-        tone: 'danger',
-      });
     }
   };
 
@@ -1384,10 +1422,8 @@ function DecisionCard({ detail }: { detail: InternalRequestDetail }) {
     setScanning(true);
 
     SpeedQr.start(
-      'folderReader',
+      readerId,
       (decoded) => {
-        // The same rules the server applies: a code this system issued, and
-        // this request's — not the folder next to it.
         const scanned = SpeedQr.extractTracking(decoded);
 
         if (!scanned) {
@@ -1396,7 +1432,7 @@ function DecisionCard({ detail }: { detail: InternalRequestDetail }) {
           return;
         }
 
-        if (scanned !== detail.trackingNumber.toUpperCase()) {
+        if (scanned !== expected) {
           setError(`That QR is for ${scanned}. Scan the sticker on this request's folder.`);
 
           return;
@@ -1411,6 +1447,389 @@ function DecisionCard({ detail }: { detail: InternalRequestDetail }) {
         setError(SpeedQr.describe(cameraError));
       },
     );
+  };
+
+  return (
+    <div className={`rounded-xl p-3 ${stepFocus(focused)}`}>
+      <p className="gate-claim-label">
+        Scan this request&apos;s QR <span className="text-status-red">*</span>
+      </p>
+
+      {payload ? (
+        <p className="mt-2 flex items-center gap-2 text-[length:var(--fs-small)] font-semibold text-green-deep">
+          <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.4" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" d="m5 12 5 5 9-10" />
+          </svg>
+          Request QR scanned — ready to sign
+          <button
+            type="button"
+            className="text-[length:var(--fs-caption)] font-normal text-ink-soft underline"
+            onClick={() => setPayload('')}
+          >
+            rescan
+          </button>
+        </p>
+      ) : (
+        <div className="mt-2 space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="cr-btn cr-btn-primary cr-btn-sm"
+              disabled={pending || reading}
+              onClick={() => void snip('page')}
+            >
+              {reading ? 'Reading the QR…' : 'Select the QR on screen'}
+            </button>
+            <button
+              type="button"
+              className="cr-btn cr-btn-sm"
+              disabled={pending || reading}
+              onClick={() => (scanning ? (void SpeedQr.stop(), setScanning(false)) : startCamera())}
+            >
+              {scanning ? 'Cancel scan' : 'Scan with camera'}
+            </button>
+            <label className="cr-btn cr-btn-sm cursor-pointer">
+              <input
+                type="file"
+                accept="image/*"
+                className="sr-only"
+                onChange={(event) => {
+                  void readFile(event.target.files?.[0]);
+                  event.target.value = '';
+                }}
+              />
+              Choose picture
+            </label>
+          </div>
+
+          <CameraModal
+            open={scanning}
+            readerId={readerId}
+            title="Scan this folder"
+            hint="Point the camera at the QR sticker on this folder."
+            error={error}
+            onClose={() => {
+              void SpeedQr.stop();
+              setScanning(false);
+            }}
+          />
+
+          <div className="mt-2">
+            <button
+              type="button"
+              className="text-[length:var(--fs-caption)] font-semibold text-ink-soft underline"
+              onClick={() => setManualOpen(!manualOpen)}
+            >
+              QR torn, or no camera on this machine? Confirm manually
+            </button>
+
+            {manualOpen ? (
+              <div className="mt-2">
+                <label className="gate-claim-label" htmlFor={overrideId}>
+                  Why can&apos;t you scan? <span className="text-status-red">*</span>
+                </label>
+                <textarea
+                  id={overrideId}
+                  className="st-filter-field mt-1 h-auto py-2"
+                  rows={2}
+                  minLength={10}
+                  maxLength={500}
+                  value={override}
+                  onChange={(event) => setOverride(event.target.value)}
+                  placeholder="e.g. Sticker torn on the folder cover; verified tracking number by hand."
+                />
+                <p className="mt-1 text-[length:var(--fs-caption)] text-ink-soft">
+                  This is recorded against the request and shown in its history.
+                </p>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      )}
+
+      <p className="mt-1 text-[length:var(--fs-caption)] text-ink-soft">
+        Sticker missing?{' '}
+        <a href={detail.stickerUrl} target="_blank" rel="noopener" className="cr-link">
+          Print the QR
+        </a>
+        .
+      </p>
+    </div>
+  );
+}
+
+/**
+ * A review level's turn in the office's hierarchy: read the request, recommend
+ * approve, return or deny, and e-sign. The request then moves up to the next
+ * level, and after the last one to whoever decides. A recommendation is advice
+ * for the levels above; it never moves the request between offices.
+ */
+function EvaluateCard({ detail }: { detail: InternalRequestDetail }) {
+  const { pending, error, notice, run, setError } = useAction();
+  const [recommendation, setRecommendation] = useState<Recommendation | ''>('');
+  const [remarks, setRemarks] = useState('');
+  const [payload, setPayload] = useState('');
+  const [manualOpen, setManualOpen] = useState(false);
+  const [override, setOverride] = useState('');
+
+  const rank = detail.review.evaluateAs ?? 'Your level';
+  const next = detail.review.nextAfterEvaluation;
+  const goesTo = next ?? `${detail.currentStep?.office ?? 'the office'}'s decision`;
+  const needsReason = recommendation === 'return' || recommendation === 'deny';
+
+  const scanned = payload !== '' || (manualOpen && override.trim().length >= 10);
+  const chosen = recommendation !== '' && (!needsReason || remarks.trim() !== '');
+
+  const guide: Array<NextStep & { key: string }> = [
+    { key: 'received', label: detail.isSoftCopy ? 'Received' : 'Document received', done: true },
+    ...(detail.isSoftCopy
+      ? []
+      : [
+          {
+            key: 'scan',
+            label: 'Scan the QR on the document to confirm',
+            hint: <>Click <b>Select the QR on screen</b> and drag a box around it, or use the camera.</>,
+            done: scanned,
+          },
+        ]),
+    {
+      key: 'choose',
+      label: 'Choose your recommendation',
+      hint: needsReason ? 'Write why — the levels above you and the Head read it.' : undefined,
+      done: chosen,
+    },
+    ...(!detail.hasSignature
+      ? [
+          {
+            key: 'signature',
+            label: 'Register your e-signature on your Profile',
+            hint: (
+              <>
+                Your review is signed with it.{' '}
+                <a href="/profile" className="cr-link">
+                  Open your Profile
+                </a>
+              </>
+            ),
+            done: false,
+          },
+        ]
+      : []),
+    { key: 'submit', label: <>Press <b>Sign &amp; endorse</b></>, done: false },
+  ];
+  const nowKey = guide[currentStepIndex(guide)]?.key;
+
+  const submit = (): void => {
+    void run(
+      () =>
+        reviewStep(detail.id, {
+          recommendation: recommendation || null,
+          remarks: remarks.trim() || null,
+          documentScan: payload || null,
+          scanOverrideReason: override.trim() || null,
+        }),
+      {
+        title: `Sign the ${rank} review?`,
+        message: `Your recommendation and e-signature are recorded on this request, and it moves up to ${goesTo}.`,
+        confirmLabel: 'Sign & endorse',
+      },
+    );
+  };
+
+  return (
+    <section className="dm-card dm-page-card dm-decision lg:sticky lg:top-24">
+      <div className="dm-head">
+        <div className="min-w-0">
+          <h2 className="dm-section">Your review — {rank}</h2>
+          <p className="text-[length:var(--fs-caption)] text-ink-soft">
+            {detail.currentStep?.office} · it is your level&apos;s turn
+          </p>
+        </div>
+      </div>
+
+      <div className="dm-body space-y-4">
+        <Feedback error={error} notice={notice} />
+
+        {!detail.hasSignature ? (
+          <div className="dm-callout dm-callout-amber" role="alert">
+            <p>
+              You have no registered e-signature yet, so you cannot sign this review.{' '}
+              <a href="/profile" className="cr-link">
+                Register it on your Profile
+              </a>{' '}
+              first.
+            </p>
+          </div>
+        ) : null}
+
+        <div>
+          <p className="gate-claim-label">Office review</p>
+          <div className="mt-1.5">
+            <ReviewLadder levels={detail.review.levels} headRow />
+          </div>
+        </div>
+
+        <NextSteps steps={guide} />
+
+        {detail.isSoftCopy ? (
+          <p className="dm-note">
+            Soft copy only — there is no paper folder to scan. Your review is recorded under your
+            name.
+          </p>
+        ) : (
+          <FolderQrConfirm
+            detail={detail}
+            readerId="reviewReader"
+            focused={nowKey === 'scan'}
+            pending={pending}
+            error={error}
+            setError={setError}
+            payload={payload}
+            setPayload={setPayload}
+            manualOpen={manualOpen}
+            setManualOpen={setManualOpen}
+            override={override}
+            setOverride={setOverride}
+          />
+        )}
+
+        <fieldset className={stepFocus(nowKey === 'choose' && recommendation === '')}>
+          <legend className="gate-claim-label">
+            Your recommendation <span className="text-status-red">*</span>
+          </legend>
+          <div className="mt-1.5 space-y-2">
+            {RECOMMENDATIONS.map((option) => (
+              <label
+                key={option}
+                className={`flex cursor-pointer items-center gap-2.5 rounded-[10px] border px-3 py-2 text-[length:var(--fs-small)] ${
+                  recommendation === option
+                    ? 'border-green bg-green-wash font-semibold text-ink'
+                    : 'border-hairline bg-white text-ink'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="review-recommendation"
+                  value={option}
+                  checked={recommendation === option}
+                  onChange={() => setRecommendation(option)}
+                  className="h-4 w-4 text-green"
+                />
+                {RECOMMENDATION_CHOICE[option]}
+              </label>
+            ))}
+          </div>
+          <p className="mt-1 text-[length:var(--fs-caption)] text-ink-soft">
+            Advice for the levels above you. The Head of Department makes the decision.
+          </p>
+        </fieldset>
+
+        <div className={stepFocus(nowKey === 'choose' && needsReason && remarks.trim() === '')}>
+          <label className="gate-claim-label" htmlFor="review-remarks">
+            Remarks{' '}
+            {needsReason ? (
+              <span className="text-status-red">*</span>
+            ) : (
+              <span className="text-ink-soft">(optional)</span>
+            )}
+          </label>
+          <textarea
+            id="review-remarks"
+            className="st-filter-field mt-1 h-auto py-2"
+            rows={3}
+            maxLength={500}
+            value={remarks}
+            onChange={(event) => setRemarks(event.target.value)}
+            placeholder={
+              needsReason
+                ? 'Explain what is wrong, so the levels above you and the Head know why'
+                : 'Optional note for the levels above you'
+            }
+          />
+        </div>
+
+        <button
+          type="button"
+          className={`cr-btn cr-btn-primary w-full justify-center ${nowKey === 'submit' ? 'ns-focus-btn' : ''}`}
+          disabled={pending || !detail.hasSignature || !chosen}
+          onClick={submit}
+        >
+          {pending ? 'Saving…' : `Sign & endorse to ${next ?? 'the decision'}`}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+type Mode = 'approve' | 'done' | 'return' | 'deny';
+
+/** The office holding the request decides. Four actions, one form. */
+function DecisionCard({ detail }: { detail: InternalRequestDetail }) {
+  const { pending, error, notice, run, setError } = useAction();
+  const [mode, setMode] = useState<Mode>('approve');
+  const [remarks, setRemarks] = useState('');
+  const [denyAck, setDenyAck] = useState(false);
+  const [nextDepartment, setNextDepartment] = useState('');
+  const [nextRecipient, setNextRecipient] = useState('');
+  const [payload, setPayload] = useState('');
+  const [manualOpen, setManualOpen] = useState(false);
+  const [override, setOverride] = useState('');
+  // The stamp is optional: the office ticks it when it wants one.
+  const [stampWanted, setStampWanted] = useState(false);
+  const [stampChoice, setStampChoice] = useState<StampChoice | null>(null);
+
+  const people = nextDepartment ? (detail.forwardRecipients[Number(nextDepartment)] ?? []) : [];
+
+  // The office's review levels still unsigned. Only the Head reaches this card
+  // while any are (everyone else waits), and deciding records them bypassed.
+  const bypassing = detail.review.levels.filter((level) => level.state === 'waiting');
+  const bypassLine =
+    bypassing.length > 0
+      ? ` ${bypassing.map((level) => level.title).join(', ')} ${
+          bypassing.length === 1 ? 'has' : 'have'
+        } not signed yet and will be recorded as bypassed.`
+      : '';
+
+  const input = {
+    remarks: remarks.trim() || null,
+    documentScan: payload || null,
+    scanOverrideReason: override.trim() || null,
+    nextDepartmentId: nextDepartment ? Number(nextDepartment) : null,
+    nextRecipientId: nextRecipient ? Number(nextRecipient) : null,
+    stamp: mode === 'approve' && stampWanted && detail.stampTarget ? stampChoice : null,
+  };
+
+  const submit = (): void => {
+    if (mode === 'approve') {
+      void run(() => approveStep(detail.id, input), {
+        title: 'Approve and sign this step?',
+        message:
+          (input.stamp
+            ? 'Your e-signature is placed on it, your office’s RECEIVED stamp goes on a new copy of the file, and the request moves to the next office.'
+            : 'Your e-signature is placed on it and the request moves to the next office.') +
+          bypassLine,
+        confirmLabel: 'Approve & sign',
+      });
+    } else if (mode === 'done') {
+      void run(() => completeStep(detail.id, input), {
+        title: 'Mark this request as done?',
+        message: `This completes the request. The filing office is told.${bypassLine}`,
+        confirmLabel: 'Mark as done',
+      });
+    } else if (mode === 'return') {
+      void run(() => returnStep(detail.id, input), {
+        title: 'Return this request for revision?',
+        message: `It goes back to the office that filed it.${bypassLine}`,
+        confirmLabel: 'Return',
+      });
+    } else {
+      void run(() => denyStep(detail.id, input), {
+        title: 'Deny this request?',
+        message: `Denying ends the request for good.${bypassLine}`,
+        confirmLabel: 'Deny request',
+        tone: 'danger',
+      });
+    }
   };
 
   const needsReason = mode === 'return' || mode === 'deny';
@@ -1520,6 +1939,21 @@ function DecisionCard({ detail }: { detail: InternalRequestDetail }) {
           </div>
         ) : null}
 
+        {/* The office's hierarchy, for the Head deciding on it. */}
+        {detail.review.levels.length > 0 ? (
+          <div>
+            <p className="gate-claim-label">Office review</p>
+            <div className="mt-1.5">
+              <ReviewLadder levels={detail.review.levels} />
+            </div>
+            {bypassing.length > 0 ? (
+              <p className="dm-callout dm-callout-amber mt-2" role="status">
+                As {HEAD_TITLE} you may decide now, without waiting.{bypassLine}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
         <NextSteps steps={guide} />
 
         {/* The decision is confirmed against the folder itself. A soft copy has
@@ -1530,113 +1964,20 @@ function DecisionCard({ detail }: { detail: InternalRequestDetail }) {
             name.
           </p>
         ) : (
-          <div className={`rounded-xl p-3 ${stepFocus(nowKey === 'scan')}`}>
-            <p className="gate-claim-label">
-              Scan this request&apos;s QR <span className="text-status-red">*</span>
-            </p>
-
-            {payload ? (
-              <p className="mt-2 flex items-center gap-2 text-[length:var(--fs-small)] font-semibold text-green-deep">
-                <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.4" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="m5 12 5 5 9-10" />
-                </svg>
-                Request QR scanned — ready to sign
-                <button
-                  type="button"
-                  className="text-[length:var(--fs-caption)] font-normal text-ink-soft underline"
-                  onClick={() => setPayload('')}
-                >
-                  rescan
-                </button>
-              </p>
-            ) : (
-              <div className="mt-2 space-y-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    className="cr-btn cr-btn-primary cr-btn-sm"
-                    disabled={pending || reading}
-                    onClick={() => void snipForDecision('page')}
-                  >
-                    {reading ? 'Reading the QR…' : 'Select the QR on screen'}
-                  </button>
-                  <button
-                    type="button"
-                    className="cr-btn cr-btn-sm"
-                    disabled={pending || reading}
-                    onClick={() =>
-                      scanning ? (void SpeedQr.stop(), setScanning(false)) : startCamera()
-                    }
-                  >
-                    {scanning ? 'Cancel scan' : 'Scan with camera'}
-                  </button>
-                  <label className="cr-btn cr-btn-sm cursor-pointer">
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="sr-only"
-                      onChange={(event) => {
-                        void readFileForDecision(event.target.files?.[0]);
-                        event.target.value = '';
-                      }}
-                    />
-                    Choose picture
-                  </label>
-                </div>
-
-                <CameraModal
-                  open={scanning}
-                  readerId="folderReader"
-                  title="Scan this folder"
-                  hint="Point the camera at the QR sticker on this folder."
-                  error={error}
-                  onClose={() => {
-                    void SpeedQr.stop();
-                    setScanning(false);
-                  }}
-                />
-
-                <div className="mt-2">
-                  <button
-                    type="button"
-                    className="text-[length:var(--fs-caption)] font-semibold text-ink-soft underline"
-                    onClick={() => setManualOpen(!manualOpen)}
-                  >
-                    QR torn, or no camera on this machine? Confirm manually
-                  </button>
-
-                  {manualOpen ? (
-                    <div className="mt-2">
-                      <label className="gate-claim-label" htmlFor="scan-override">
-                        Why can&apos;t you scan? <span className="text-status-red">*</span>
-                      </label>
-                      <textarea
-                        id="scan-override"
-                        className="st-filter-field mt-1 h-auto py-2"
-                        rows={2}
-                        minLength={10}
-                        maxLength={500}
-                        value={override}
-                        onChange={(event) => setOverride(event.target.value)}
-                        placeholder="e.g. Sticker torn on the folder cover; verified tracking number by hand."
-                      />
-                      <p className="mt-1 text-[length:var(--fs-caption)] text-ink-soft">
-                        This is recorded against the request and shown in its history.
-                      </p>
-                    </div>
-                  ) : null}
-                </div>
-              </div>
-            )}
-
-            <p className="mt-1 text-[length:var(--fs-caption)] text-ink-soft">
-              Sticker missing?{' '}
-              <a href={detail.stickerUrl} target="_blank" rel="noopener" className="cr-link">
-                Print the QR
-              </a>
-              .
-            </p>
-          </div>
+          <FolderQrConfirm
+            detail={detail}
+            readerId="folderReader"
+            focused={nowKey === 'scan'}
+            pending={pending}
+            error={error}
+            setError={setError}
+            payload={payload}
+            setPayload={setPayload}
+            manualOpen={manualOpen}
+            setManualOpen={setManualOpen}
+            override={override}
+            setOverride={setOverride}
+          />
         )}
 
         <div className="st-tabs dm-decision-tabs w-full" role="tablist" aria-label="Decision">

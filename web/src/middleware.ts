@@ -19,6 +19,8 @@ const PROTECTED_PREFIXES = [
   '/documents',
   '/requests',
   '/request-steps',
+  '/request-step-reviews',
+  '/hierarchy',
   '/inventory',
   '/bookings',
   '/reports',

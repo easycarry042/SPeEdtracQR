@@ -22,6 +22,8 @@ export type Actor = {
   email: string;
   departmentId: number | null;
   departmentName: string | null;
+  /** Their rank inside their office (`department_ranks`), if one was given. */
+  departmentRankId: number | null;
   avatarPath: string | null;
   signaturePath: string | null;
   isActive: boolean;
@@ -41,6 +43,7 @@ type UserRow = {
   name: string;
   email: string;
   department_id: bigint | null;
+  department_rank_id: bigint | null;
   avatar_path: string | null;
   signature_path: string | null;
   is_active: boolean;
@@ -58,6 +61,7 @@ function build(user: UserRow, roles: string[], permissions: string[]): Actor {
     email: user.email,
     departmentId: user.department_id === null ? null : toId(user.department_id),
     departmentName: user.department?.name ?? null,
+    departmentRankId: user.department_rank_id === null ? null : toId(user.department_rank_id),
     avatarPath: user.avatar_path,
     signaturePath: user.signature_path,
     isActive: user.is_active,
@@ -77,6 +81,7 @@ const SELECT = {
   name: true,
   email: true,
   department_id: true,
+  department_rank_id: true,
   avatar_path: true,
   signature_path: true,
   is_active: true,

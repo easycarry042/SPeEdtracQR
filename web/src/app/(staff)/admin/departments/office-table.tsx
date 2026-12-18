@@ -122,6 +122,12 @@ export function OfficeTable({
                         >
                           Edit
                         </Link>
+                        <Link
+                          href={routes.officeHierarchy({ department: String(office.id) })}
+                          className="cr-btn cr-btn-sm"
+                        >
+                          Hierarchy
+                        </Link>
                         <button
                           type="button"
                           className="cr-btn cr-btn-sm"

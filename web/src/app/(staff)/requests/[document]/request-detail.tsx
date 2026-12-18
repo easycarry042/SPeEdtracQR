@@ -4,6 +4,7 @@ import type { InternalRequestDetail } from '@/lib/domain/internal-request';
 import { formatNaive } from '@/lib/time';
 import { PreviewFileButton } from '@/components/file-preview-modal';
 import { QrTile, RequestPanels } from './panels';
+import { ReviewLadder } from './review-ladder';
 
 /**
  * One internal request: the endorsement chain, who has held the paper, and —
@@ -22,6 +23,8 @@ export function InternalRequestView({
   const hasPanel =
     (detail.canReceive && detail.currentStep !== null) ||
     (detail.canAct && detail.currentStep !== null) ||
+    (detail.canEvaluate && detail.currentStep !== null) ||
+    (detail.review.laterAs !== null && detail.currentStep !== null && detail.hasCustody) ||
     detail.canRevise;
 
   const isClosed = (
@@ -246,6 +249,17 @@ export function InternalRequestView({
                               className="mt-1.5 h-12 rounded-[6px] border border-hairline bg-white px-2 py-1"
                             />
                           ) : null}
+
+                          {/* The office's own hierarchy on this hop: its review
+                              levels, before the decision above. */}
+                          {step.reviews.length > 0 ? (
+                            <div className="mt-2.5">
+                              <p className="mb-1.5 text-[length:var(--fs-caption)] font-semibold uppercase tracking-wider text-ink-soft">
+                                Office review
+                              </p>
+                              <ReviewLadder levels={step.reviews} headRow={isCurrent} />
+                            </div>
+                          ) : null}
                         </div>
                       </li>
                     );
@@ -400,11 +414,16 @@ function waitingLine(detail: InternalRequestDetail): React.ReactNode {
   if (detail.currentStep) {
     const who = detail.currentStep.recipient ? ` (${detail.currentStep.recipient})` : '';
     const since = detail.currentStep.sinceHuman ? ` There since ${detail.currentStep.sinceHuman}.` : '';
+    const reviewing =
+      detail.hasCustody && detail.review.current
+        ? ` In the office's review: ${detail.review.current} signs next.`
+        : '';
 
     return (
       <>
         Awaiting <span className="font-semibold text-ink">{detail.currentStep.office}</span>
         {who} — {detail.currentStep.action}.{since}
+        {reviewing}
       </>
     );
   }
