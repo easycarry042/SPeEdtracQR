@@ -8,7 +8,6 @@ import { DocumentStatus } from '@/lib/domain/document-status';
 import { ORIGIN_EXTERNAL } from '@/lib/domain/scope';
 import { formatPersonName } from '@/lib/domain/person-name';
 import * as contactNumber from '@/lib/domain/contact-number';
-import { emailCheckRequired, isEmailVerified } from '@/lib/domain/email-verification';
 import { checkFileQuality } from '@/lib/domain/file-quality';
 import { checkFileSignature } from '@/lib/domain/file-signatures';
 import { recentDuplicate, spendDailyAllowance } from '@/lib/domain/filing-limits';
@@ -18,8 +17,10 @@ import { consumeDirectUpload } from '@/lib/domain/upload-token';
 import * as qr from '@/lib/domain/qr-service';
 import * as receipt from '@/lib/domain/citizen-receipt';
 import * as lending from '@/lib/domain/lending';
+import { purposeProblem } from '@/lib/domain/request-purposes';
 import * as submission from '@/lib/domain/request-submission';
 import { logOnDocument } from '@/lib/activity';
+import { passesRecaptcha } from '@/lib/recaptcha';
 import { queueMail } from '@/lib/mail/send';
 import { ticketSubmittedMail } from '@/lib/mail/ticket-submitted';
 import { now, parseNaive } from '@/lib/time';
@@ -31,7 +32,7 @@ import { now, parseNaive } from '@/lib/time';
  * honeypot, validated and size/type-restricted uploads stored on the PRIVATE
  * disk, RA 10173 consent.
  *
- * Screening, in order: the emailed code (`email-verification.ts`), the 24-hour
+ * Screening, in order: Google reCAPTCHA (`lib/recaptcha.ts`), the 24-hour
  * duplicate prompt, the required files, then the daily allowance
  * (`filing-limits.ts`). A duplicate the citizen files anyway is saved but held
  * in "Incoming / Unverified" (`quarantine.ts`).
@@ -42,8 +43,8 @@ export type SubmitResult = {
   errors: Record<string, string>;
   /** Echoed back so the form can repopulate, as `withInput` did. */
   values: Record<string, string>;
-  /** They filed this type in the last 24 hours. The number is given only once the email is proven theirs. */
-  duplicate?: { trackingNumber: string | null };
+  /** They filed this type in the last 24 hours. Never with its number: the address typed could be anyone's. */
+  duplicate?: true;
 };
 
 const text = (form: FormData, key: string): string => String(form.get(key) ?? '').trim();
@@ -55,8 +56,8 @@ function fail(errors: Record<string, string>, form: FormData): SubmitResult {
   const values: Record<string, string> = {};
 
   for (const key of [
-    'document_type', 'purpose', 'description', 'citizen_name', 'citizen_email',
-    'citizen_contact', 'requester_office', 'details', 'booking_date', 'start_time',
+    'document_type', 'purpose', 'citizen_name', 'citizen_email',
+    'citizen_contact', 'details', 'booking_date', 'start_time',
     'end_time', 'quantity', 'needed_date', 'return_date', 'needed_by',
   ]) {
     const value = text(form, key);
@@ -90,23 +91,13 @@ export async function submitRequest(form: FormData): Promise<SubmitResult> {
   // check on the citizen thread always compare like with like.
   const citizenContact = contactNumber.normalise(text(form, 'citizen_contact'));
   const purpose = text(form, 'purpose');
-  const description = text(form, 'description');
-  // The paper form's "Name and Department": another office files through this
-  // same form, so where the request comes from is asked here.
-  const requesterOffice = text(form, 'requester_office');
   // The answer to the request type's one extra question (Venue, Size…).
   const details = text(form, 'details');
 
-  if (purpose.length > 255) {
-    return fail({ purpose: 'Keep the specifications or purpose to 255 characters.' }, form);
-  }
+  const badPurpose = purposeProblem(purpose);
 
-  if (description.length > 5000) {
-    return fail({ description: 'Keep the description to 5,000 characters.' }, form);
-  }
-
-  if (requesterOffice.length > 255) {
-    return fail({ requester_office: 'Keep the office or organization to 255 characters.' }, form);
+  if (badPurpose) {
+    return fail({ purpose: badPurpose }, form);
   }
 
   if (details.length > 1000) {
@@ -134,10 +125,10 @@ export async function submitRequest(form: FormData): Promise<SubmitResult> {
     return fail(identityErrors, form);
   }
 
-  const emailProven = emailCheckRequired();
-
-  if (emailProven && !(await isEmailVerified(citizenEmail))) {
-    return fail({ citizen_email: 'Please verify your email address with the code we send you.' }, form);
+  // Before the database is touched. A token works once, so the form asks for a
+  // fresh tick after any refusal.
+  if (!(await passesRecaptcha(text(form, 'g-recaptcha-response')))) {
+    return fail({ recaptcha: 'Please tick “I’m not a robot” and submit again.' }, form);
   }
 
   // Resolve the selected type up front so reservation requests can be
@@ -158,8 +149,7 @@ export async function submitRequest(form: FormData): Promise<SubmitResult> {
   if (duplicateOf !== null && text(form, 'confirm_duplicate') !== '1') {
     return {
       ...fail({ duplicate: 'You already filed this type of request in the last 24 hours.' }, form),
-      // An unproven address could be anyone's, so its tracking number stays out.
-      duplicate: { trackingNumber: emailProven ? duplicateOf : null },
+      duplicate: true,
     };
   }
 
@@ -272,8 +262,6 @@ export async function submitRequest(form: FormData): Promise<SubmitResult> {
         citizen_email: citizenEmail,
         citizen_contact: citizenContact,
         purpose: purpose === '' ? null : purpose,
-        description: description === '' ? null : description,
-        requester_office: requesterOffice === '' ? null : requesterOffice,
         details: type.details_label && details !== '' ? details : null,
         quantity,
         needed_by: neededBy === null ? null : parseNaive(neededBy),

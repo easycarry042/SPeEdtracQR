@@ -47,6 +47,7 @@ function validIdentityForm(docType = DOCUMENT_TYPE.name): FormData {
   form.set('citizen_email', 'juan@example.com');
   form.set('citizen_contact', '09171234567');
   form.set('consent', '1');
+  form.set('purpose', 'Barangay Activity');
   return form;
 }
 
@@ -86,17 +87,13 @@ describe('citizen-request-validation', () => {
   it('enforces required detailsLabel and field max-length limits', () => {
     const form = validIdentityForm(SERVICE_TYPE.name);
     form.set('needed_by', '2026-11-28');
-    form.set('requester_office', 'x'.repeat(256));
-    form.set('purpose', 'p'.repeat(256));
-    form.set('description', 'd'.repeat(5001));
+    form.set('purpose', 'Something else');
     form.set('details', '   ');
 
     const errors = validateCitizenRequestClient(form, SERVICE_TYPE, TODAY, NOW_MANILA);
 
     expect(errors.details).toContain('Venue of the event');
-    expect(errors.requester_office).toContain('255');
-    expect(errors.purpose).toContain('255');
-    expect(errors.description).toContain('5,000');
+    expect(errors.purpose).toContain('from the list');
 
     const longDetailsForm = validIdentityForm(SERVICE_TYPE.name);
     longDetailsForm.set('needed_by', '2026-11-28');

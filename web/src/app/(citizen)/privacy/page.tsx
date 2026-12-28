@@ -105,7 +105,7 @@ export default function PrivacyPage() {
             <ul className={LIST}>
               <li>your full name and email address;</li>
               <li>your contact number, if you choose to give one;</li>
-              <li>the type of request, its purpose and any description you write;</li>
+              <li>the type of request and its purpose;</li>
               <li>the requirement files you upload (images, PDFs or Word documents);</li>
               <li>messages and files you send to the office later, from your tracking page.</li>
             </ul>
@@ -119,11 +119,15 @@ export default function PrivacyPage() {
             <p>We use your information only to handle the request you filed:</p>
             <ul className={LIST}>
               <li>to route it to the offices that must act on it;</li>
-              <li>to email you a code that confirms your address before you file;</li>
               <li>to email you your tracking number, QR code and status updates;</li>
               <li>to contact you if a requirement needs to be corrected or something is missing;</li>
               <li>to release the finished document to you.</li>
             </ul>
+            <p>
+              The request form uses Google reCAPTCHA to tell people from automated programs. Google
+              receives technical details about your browser and how you use the page, under its own
+              privacy policy. We do not send it the details of your request.
+            </p>
             <p>
               Processing records are also used, without names, to measure processing times against
               the targets set by the Ease of Doing Business Act (RA&nbsp;11032). We do not sell your

@@ -24,8 +24,6 @@ export const LIMITS = {
   passwordReset: { max: 6, perSeconds: 60 },
   login: { max: 10, perSeconds: 60 },
   citizenSubmit: { max: 8, perSeconds: 60 },
-  emailCodeSend: { max: 10, perSeconds: 60 },
-  emailCodeVerify: { max: 20, perSeconds: 60 },
 } as const satisfies Record<string, Limit>;
 
 const memoryCounters = new Map<string, { hits: number; resetAt: number }>();

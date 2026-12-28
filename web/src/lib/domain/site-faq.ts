@@ -102,7 +102,7 @@ export function assistantOnly(): FaqEntry[] {
   return [
     entry(
       'How do I file a request?',
-      'Open Submit a request, choose the request type, fill in your name and email, enter the code we email you, and attach the requirements marked *. Your tracking number and QR code arrive by email right away. No account is needed.',
+      'Open Submit a request, choose the request type, fill in your name and email, attach the requirements marked *, and tick “I’m not a robot”. Your tracking number and QR code arrive by email right away. No account is needed.',
       ['file', 'submit', 'apply', 'new request', 'request a', 'how do i get'],
     ),
     entry(

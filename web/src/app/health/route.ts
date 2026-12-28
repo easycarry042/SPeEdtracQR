@@ -64,6 +64,11 @@ export async function GET(): Promise<Response> {
       'NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY are not set: citizen pages fall back to SSE.',
     ),
     mail: configured('Mail', Boolean(process.env.MAIL_HOST), 'MAIL_HOST is not set: no email is sent.'),
+    recaptcha: configured(
+      'reCAPTCHA',
+      Boolean(process.env.RECAPTCHA_SITE_KEY && process.env.RECAPTCHA_SECRET_KEY),
+      'RECAPTCHA_SITE_KEY / RECAPTCHA_SECRET_KEY are not set: a production build refuses every online request.',
+    ),
     cron: configured(
       'Cron',
       (process.env.CRON_SECRET ?? '').length >= 16,

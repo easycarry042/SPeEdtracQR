@@ -562,7 +562,7 @@ model request_step_reviews {
 /// Fixed-window request counters for the public endpoints (Laravel's
 /// `throttle:` middleware kept these in its cache). In the database because a
 /// Vercel deployment has no shared memory between function instances.
-/// A 6-digit code emailed to a citizen before they may file. Only its hash is stored.
+/// Unused since the public form moved from emailed codes to reCAPTCHA.
 model email_verifications {
   id          String    @id @db.VarChar(36)
   email       String    @db.VarChar(255)

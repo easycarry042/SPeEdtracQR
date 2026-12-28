@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Actor } from '@/lib/auth/actor';
 
 /**
- * Screening on the public form: the emailed code, the duplicate prompt, the
+ * Screening on the public form: reCAPTCHA, the duplicate prompt, the
  * required files, the daily allowance, and the Incoming / Unverified area.
  * The database is a set of mocks; the cookie jar is a real in-memory one.
  */
@@ -21,8 +21,7 @@ const m = vi.hoisted(() => ({
   docUpdateMany: vi.fn(),
   bookingUpdateMany: vi.fn(),
   reqCreate: vi.fn(),
-  codes: new Map<string, Record<string, unknown>>(),
-  sendMail: vi.fn(),
+  verify: vi.fn(),
   queueMail: vi.fn(),
   announce: vi.fn(),
   readPrivate: vi.fn(),
@@ -46,7 +45,6 @@ vi.mock('@/lib/rate-limit', async (original) => ({
   },
 }));
 vi.mock('@/lib/db', () => {
-  type Where = { id: string; attempts?: { lt: number }; expires_at?: { gt: Date } };
   const documents = {
     findFirst: m.docFindFirst,
     findMany: m.docFindMany,
@@ -59,31 +57,6 @@ vi.mock('@/lib/db', () => {
     documents,
     document_requirements: { create: m.reqCreate },
     bookings: { updateMany: m.bookingUpdateMany },
-    email_verifications: {
-      deleteMany: vi.fn(),
-      create: async ({ data }: { data: Record<string, unknown> }) => {
-        m.codes.set(data.id as string, { attempts: 0, consumed_at: null, ...data });
-      },
-      findUnique: async ({ where }: { where: Where }) => m.codes.get(where.id) ?? null,
-      updateMany: async ({ where, data }: { where: Where; data: Record<string, unknown> }) => {
-        const row = m.codes.get(where.id) as
-          | { attempts: number; consumed_at: Date | null; expires_at: Date }
-          | undefined;
-
-        if (
-          !row ||
-          row.consumed_at !== null ||
-          (where.expires_at && row.expires_at <= where.expires_at.gt) ||
-          (where.attempts && row.attempts >= where.attempts.lt)
-        ) {
-          return { count: 0 };
-        }
-
-        if (data.attempts) row.attempts += 1;
-        if (data.consumed_at) row.consumed_at = data.consumed_at as Date;
-        return { count: 1 };
-      },
-    },
     $transaction: async (run: (tx: unknown) => unknown) => run(db),
   };
 
@@ -91,7 +64,6 @@ vi.mock('@/lib/db', () => {
 });
 vi.mock('@/lib/mail/send', async (original) => ({
   ...(await original<typeof import('@/lib/mail/send')>()),
-  sendMail: m.sendMail,
   queueMail: m.queueMail,
 }));
 vi.mock('@/lib/domain/new-request-notice', () => ({ announceNewRequest: m.announce }));
@@ -107,14 +79,12 @@ vi.mock('@/lib/domain/qr-service', () => ({
 }));
 
 const { submitRequest } = await import('@/app/actions/request');
-const { confirmEmailCode, requestEmailCode } = await import('@/app/actions/verify-email');
-const { hashCode, rememberVerified } = await import('@/lib/domain/email-verification');
 const { mailboxKey, isEmail } = await import('@/lib/domain/email-address');
 const { checkFileQuality } = await import('@/lib/domain/file-quality');
 const { acceptIncoming, rejectIncoming } = await import('@/lib/domain/quarantine');
 const { consumeDirectUpload, signUploadToken } = await import('@/lib/domain/upload-token');
 const { citizenFacing } = await import('@/lib/domain/scope');
-const { passesTurnstile } = await import('@/lib/turnstile');
+const { passesRecaptcha, recaptchaSiteKey } = await import('@/lib/recaptcha');
 
 const EMAIL = 'juan@gmail.com';
 
@@ -146,6 +116,8 @@ async function filledForm(withLetter = true): Promise<FormData> {
   form.set('citizen_name', 'Juan Cruz');
   form.set('citizen_email', EMAIL);
   form.set('consent', '1');
+  form.set('g-recaptcha-response', 'token');
+  form.set('purpose', 'Barangay Activity');
 
   if (withLetter) {
     form.set('requirements[7]', new File([new Uint8Array(await picture())], 'letter.png', { type: 'image/png' }));
@@ -158,12 +130,11 @@ beforeEach(() => {
   vi.clearAllMocks();
   m.jar.clear();
   m.hits.clear();
-  m.codes.clear();
-  vi.stubEnv('MAIL_HOST', 'smtp.test');
-  vi.stubEnv('REQUEST_EMAIL_OTP', '');
   vi.stubEnv('SESSION_SECRET', 'x'.repeat(40));
-  vi.stubEnv('TURNSTILE_SITE_KEY', '');
-  vi.stubEnv('TURNSTILE_SECRET_KEY', '');
+  vi.stubEnv('RECAPTCHA_SITE_KEY', 'site');
+  vi.stubEnv('RECAPTCHA_SECRET_KEY', 'secret');
+  m.verify.mockImplementation(async () => Response.json({ success: true }));
+  vi.stubGlobal('fetch', m.verify);
   m.typeFind.mockResolvedValue(requestType());
   m.docFindFirst.mockResolvedValue(null);
   m.docCreate.mockResolvedValue({ id: 50n });
@@ -171,22 +142,39 @@ beforeEach(() => {
 });
 
 describe('submitRequest screening', () => {
-  it('refuses an email address that was not verified, before reading the catalog', async () => {
-    const result = await submitRequest(await filledForm());
+  it('refuses a request without a passing reCAPTCHA, before touching the database', async () => {
+    const unticked = await filledForm();
+    unticked.delete('g-recaptcha-response');
+    expect((await submitRequest(unticked)).errors.recaptcha).toContain('robot');
+    expect(m.verify).not.toHaveBeenCalled();
 
-    expect(result.errors.citizen_email).toContain('verify');
+    m.verify.mockResolvedValue(Response.json({ success: false, 'error-codes': ['timeout-or-duplicate'] }));
+    expect((await submitRequest(await filledForm())).errors.recaptcha).toContain('robot');
+
     expect(m.typeFind).not.toHaveBeenCalled();
+    expect(m.docCreate).not.toHaveBeenCalled();
   });
 
-  it('refuses a verification that belongs to another address', async () => {
-    await rememberVerified('someone@else.ph');
+  it('saves a listed purpose, refuses any other, and ignores the removed fields', async () => {
+    const odd = await filledForm();
+    odd.set('purpose', 'Something else');
+    expect((await submitRequest(odd)).errors.purpose).toContain('from the list');
+    odd.set('purpose', '');
+    expect((await submitRequest(odd)).errors.purpose).toContain('from the list');
 
-    expect((await submitRequest(await filledForm())).errors.citizen_email).toContain('verify');
+    const form = await filledForm();
+    form.set('purpose', 'Barangay Activity');
+    form.set('description', 'old field');
+    form.set('requester_office', 'old field');
+    await expect(submitRequest(form)).rejects.toThrow('REDIRECT');
+
+    const { data } = m.docCreate.mock.calls[0][0];
+    expect(data.purpose).toBe('Barangay Activity');
+    expect(data).not.toHaveProperty('description');
+    expect(data).not.toHaveProperty('requester_office');
   });
 
-  it('files a verified request straight into the pool, not held', async () => {
-    await rememberVerified(EMAIL);
-
+  it('files a request straight into the pool, not held', async () => {
     await expect(submitRequest(await filledForm())).rejects.toThrow('REDIRECT /request/submitted');
     expect(m.docCreate.mock.calls[0][0].data).toMatchObject({ quarantined_at: null, quarantine_reason: null });
     expect(m.announce).toHaveBeenCalledWith(expect.objectContaining({ held: false, departmentId: 3 }));
@@ -196,30 +184,23 @@ describe('submitRequest screening', () => {
     ['unknown', null],
     ['switched off', requestType({ is_active: false })],
   ])('refuses a request type that is %s', async (_label, type) => {
-    await rememberVerified(EMAIL);
     m.typeFind.mockResolvedValue(type);
 
     expect((await submitRequest(await filledForm())).errors.document_type).toContain('not available');
     expect(m.docCreate).not.toHaveBeenCalled();
   });
 
-  it('refuses a missing required file and text too long for its column', async () => {
-    await rememberVerified(EMAIL);
-
+  it('refuses a missing required file', async () => {
     expect((await submitRequest(await filledForm(false))).errors['requirements.7']).toContain('Letter of Request');
-
-    const long = await filledForm();
-    long.set('purpose', 'x'.repeat(256));
-    expect((await submitRequest(long)).errors.purpose).toContain('255');
     expect(m.docCreate).not.toHaveBeenCalled();
   });
 
-  it('shows the existing tracking number for a duplicate, then holds it if filed anyway', async () => {
-    await rememberVerified(EMAIL);
+  it('asks about a duplicate without giving its number, then holds it if filed anyway', async () => {
     m.docFindFirst.mockResolvedValue({ tracking_number: 'SPD-20261217-OLD234' });
 
     const prompt = await submitRequest(await filledForm());
-    expect(prompt.duplicate).toEqual({ trackingNumber: 'SPD-20261217-OLD234' });
+    expect(prompt.duplicate).toBe(true);
+    expect(JSON.stringify(prompt)).not.toContain('OLD234');
     expect(m.docCreate).not.toHaveBeenCalled();
 
     const again = await filledForm();
@@ -232,18 +213,7 @@ describe('submitRequest screening', () => {
     expect(m.announce).toHaveBeenCalledWith(expect.objectContaining({ held: true }));
   });
 
-  it('never reveals the tracking number when the address is unproven', async () => {
-    vi.stubEnv('REQUEST_EMAIL_OTP', 'false');
-    m.docFindFirst.mockResolvedValue({ tracking_number: 'SPD-20261217-OLD234' });
-
-    const prompt = await submitRequest(await filledForm());
-
-    expect(prompt.duplicate).toEqual({ trackingNumber: null });
-    expect(JSON.stringify(prompt)).not.toContain('OLD234');
-  });
-
   it('saves the name in title case', async () => {
-    await rememberVerified(EMAIL);
     const form = await filledForm();
     form.set('citizen_name', ' leigh  andrew tubo ');
 
@@ -252,8 +222,6 @@ describe('submitRequest screening', () => {
   });
 
   it('stops the sixth request of the day from one mailbox', async () => {
-    await rememberVerified(EMAIL);
-
     for (let i = 0; i < 5; i += 1) {
       await expect(submitRequest(await filledForm())).rejects.toThrow('REDIRECT');
     }
@@ -263,79 +231,34 @@ describe('submitRequest screening', () => {
   });
 });
 
-describe('emailed code', () => {
-  const sentCode = (): string => /^\d{6}/.exec(m.sendMail.mock.calls.at(-1)![0].subject)![0];
+describe('reCAPTCHA', () => {
+  it('sends Google the secret and the token, never the visitor address', async () => {
+    expect(await passesRecaptcha('token')).toBe(true);
 
-  async function ask(): Promise<string> {
-    const result = await requestEmailCode(EMAIL, '');
-
-    if (!result.ok || result.verified) {
-      throw new Error('expected a code to be sent');
-    }
-
-    return result.challengeId;
-  }
-
-  it('unlocks the address with the right code, once', async () => {
-    const challenge = await ask();
-    const code = sentCode();
-
-    expect(JSON.stringify([...m.codes.values()])).not.toContain(`"${code}"`);
-    expect(await confirmEmailCode(challenge, code)).toEqual({ ok: true });
-    expect(await requestEmailCode(EMAIL, '')).toEqual({ ok: true, verified: true });
-    expect((await confirmEmailCode(challenge, code)).ok).toBe(false);
+    const [url, init] = m.verify.mock.calls[0];
+    expect(url).toBe('https://www.google.com/recaptcha/api/siteverify');
+    expect(String(init.body)).toBe('secret=secret&response=token');
   });
 
-  it('stops after five wrong tries, even if the sixth is right', async () => {
-    const challenge = await ask();
-    const code = sentCode();
-    const wrong = code === '000000' ? '000001' : '000000';
+  it('refuses when Google cannot be reached', async () => {
+    m.verify.mockRejectedValue(new Error('offline'));
 
-    for (let i = 0; i < 5; i += 1) {
-      expect((await confirmEmailCode(challenge, wrong)).ok).toBe(false);
-    }
-
-    expect(await confirmEmailCode(challenge, code)).toMatchObject({ ok: false, message: expect.stringContaining('expired') });
+    expect(await passesRecaptcha('token')).toBe(false);
   });
 
-  it('refuses an expired code', async () => {
-    const challenge = await ask();
-    m.codes.get(challenge)!.expires_at = new Date(Date.now() - 1);
+  it('without keys, uses the test pair in development but refuses everything in production', async () => {
+    vi.stubEnv('RECAPTCHA_SECRET_KEY', '');
+    expect(recaptchaSiteKey()).toMatch(/^6LeIx/);
 
-    expect((await confirmEmailCode(challenge, sentCode())).ok).toBe(false);
+    vi.stubEnv('NODE_ENV', 'production');
+    expect(recaptchaSiteKey()).toBeNull();
+    expect(await passesRecaptcha('token')).toBe(false);
+    expect(m.verify).not.toHaveBeenCalled();
   });
+});
 
-  it('makes the same mailbox wait a minute, however the address is spelled', async () => {
-    await ask();
-
-    expect(await requestEmailCode('J.uan+2@gmail.com', '')).toMatchObject({ ok: false });
-    expect(m.sendMail).toHaveBeenCalledTimes(1);
-  });
-
-  it('says so when the mail server refuses', async () => {
-    m.sendMail.mockRejectedValueOnce(new Error('smtp down'));
-
-    expect(await requestEmailCode(EMAIL, '')).toMatchObject({ ok: false, message: expect.stringContaining('could not be sent') });
-  });
-
-  it('sends nothing when Turnstile does not pass', async () => {
-    vi.stubEnv('TURNSTILE_SITE_KEY', 'site');
-    vi.stubEnv('TURNSTILE_SECRET_KEY', 'secret');
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ success: false }));
-
-    expect((await requestEmailCode(EMAIL, 'bad')).ok).toBe(false);
-    expect(m.sendMail).not.toHaveBeenCalled();
-
-    fetchMock.mockRejectedValue(new Error('offline'));
-    expect(await passesTurnstile('token')).toBe(false);
-
-    fetchMock.mockResolvedValue(Response.json({ success: true }));
-    expect(await passesTurnstile('token')).toBe(true);
-    fetchMock.mockRestore();
-  });
-
-  it('ties a hash to its challenge, and counts aliases as one mailbox', () => {
-    expect(hashCode('a', '123456')).not.toBe(hashCode('b', '123456'));
+describe('email addresses', () => {
+  it('counts aliases as one mailbox', () => {
     expect(mailboxKey('J.Uan+x@Googlemail.com')).toBe('juan@gmail.com');
     expect(mailboxKey('j.uan+x@city.gov.ph')).toBe('j.uan@city.gov.ph');
     expect(isEmail('a@b.ph,c@d.ph')).toBe(false);

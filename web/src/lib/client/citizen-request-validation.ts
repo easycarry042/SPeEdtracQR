@@ -6,6 +6,7 @@
  */
 
 import { EMAIL_MAX, isEmail } from '@/lib/domain/email-address';
+import { purposeProblem } from '@/lib/domain/request-purposes';
 
 export type ClientRequestTypeMeta = {
   name: string;
@@ -144,11 +145,6 @@ export function validateCitizenRequestClient(
     errors.citizen_name = 'Keep your name to 255 characters.';
   }
 
-  const requesterOffice = str(form, 'requester_office');
-  if (requesterOffice.length > 255) {
-    errors.requester_office = 'Keep the office or organization to 255 characters.';
-  }
-
   const email = str(form, 'citizen_email');
   if (email === '') {
     errors.citizen_email = 'Please enter your email address.';
@@ -168,13 +164,9 @@ export function validateCitizenRequestClient(
   }
 
   const purpose = str(form, 'purpose');
-  if (purpose.length > 255) {
-    errors.purpose = 'Keep the specifications or purpose to 255 characters.';
-  }
-
-  const description = str(form, 'description');
-  if (description.length > 5000) {
-    errors.description = 'Keep the description to 5,000 characters.';
+  const badPurpose = purposeProblem(purpose);
+  if (badPurpose) {
+    errors.purpose = badPurpose;
   }
 
   const details = str(form, 'details');
