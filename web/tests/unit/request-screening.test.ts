@@ -242,6 +242,15 @@ describe('submitRequest screening', () => {
     expect(JSON.stringify(prompt)).not.toContain('OLD234');
   });
 
+  it('saves the name in title case', async () => {
+    await rememberVerified(EMAIL);
+    const form = await filledForm();
+    form.set('citizen_name', ' leigh  andrew tubo ');
+
+    await expect(submitRequest(form)).rejects.toThrow('REDIRECT');
+    expect(m.docCreate.mock.calls[0][0].data.citizen_name).toBe('Leigh Andrew Tubo');
+  });
+
   it('stops the sixth request of the day from one mailbox', async () => {
     await rememberVerified(EMAIL);
 

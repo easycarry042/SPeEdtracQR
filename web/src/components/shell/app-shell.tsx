@@ -2,8 +2,10 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { app } from '@/lib/config';
 import type { Badges } from '@/lib/domain/nav-badges';
+import { sectionTitle } from './section-title';
 import { SidebarLinks, type NavUser } from './sidebar-links';
 import { HeaderActions, type BellNotification, type HeaderUser } from './header-actions';
 import { ConfirmProvider } from '@/components/confirm-dialog';
@@ -12,10 +14,8 @@ import { ConfirmProvider } from '@/components/confirm-dialog';
  * One shell for every signed-in role: a pinned sidebar whose link set is chosen
  * by role, and a page bar carrying the title and the account actions.
  *
- * The page bar reads "Dashboard" (the client's call): which page this is shows
- * in the sidebar's active row and the browser tab, so `title` only labels the
- * main region for screen readers. The staff dashboard alone sets `barTitle`, to
- * "Citizen Requests".
+ * The page bar names the sidebar tab the page belongs to (`section-title.ts`);
+ * `title` labels the main region for screen readers.
  *
  * `fixedHeight` is for pages that fill the viewport and never scroll (their own
  * panels scroll internally) — the lock has to reach the root element, which is
@@ -23,7 +23,6 @@ import { ConfirmProvider } from '@/components/confirm-dialog';
  */
 export function AppShell({
   title,
-  barTitle = 'Dashboard',
   navUser,
   headerUser,
   badges,
@@ -36,7 +35,6 @@ export function AppShell({
   children,
 }: {
   title: string;
-  barTitle?: string;
   navUser: NavUser;
   headerUser: HeaderUser;
   badges: Badges;
@@ -49,6 +47,7 @@ export function AppShell({
   children: React.ReactNode;
 }) {
   const [mobileNav, setMobileNav] = useState(false);
+  const pathname = usePathname();
   const homeRoute = navUser.isSuperAdmin
     ? '/admin/dashboard'
     : navUser.isSupervisor
@@ -147,14 +146,19 @@ export function AppShell({
 
               {/* No role badge here: the identity chip on the right already
                   names the role and the desk. */}
-              <h1 className={`layout-title${barTitle === 'Dashboard' ? '' : ' layout-title-long'}`} tabIndex={-1}>
-                {barTitle}
+              <h1 className="layout-title" tabIndex={-1}>
+                {sectionTitle(pathname, title)}
               </h1>
             </div>
 
             <div className="flex items-center gap-3">
               <div className="flex min-w-0 shrink items-center gap-3 empty:hidden">{pageActions}</div>
-              <HeaderActions user={headerUser} notifications={notifications} unread={unread} />
+              <HeaderActions
+                user={headerUser}
+                notifications={notifications}
+                unread={unread}
+                pending={badges.home}
+              />
             </div>
           </div>
         </header>

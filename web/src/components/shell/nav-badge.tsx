@@ -17,10 +17,12 @@ export function NavBadge({
   name,
   initial,
   what,
+  className = 'sb-badge',
 }: {
   name: BadgeName;
   initial: number;
   what: string;
+  className?: string;
 }) {
   const [count, setCount] = useState(initial);
 
@@ -53,7 +55,7 @@ export function NavBadge({
 
   return (
     <>
-      <span className="sb-badge" aria-live="polite">
+      <span className={className} aria-live="polite">
         {count > 99 ? '99+' : count}
       </span>
       <span className="sr-only">{` (${count} ${what})`}</span>

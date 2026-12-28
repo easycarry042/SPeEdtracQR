@@ -794,6 +794,13 @@ html { zoom: var(--ui-zoom); }
 }
 .header-action svg { width: 21px; height: 21px; flex: none; }
 .header-action:hover { background: var(--green-wash); border-color: #b4c6bb; }
+/* File Request is the filled one; Scan QR Code is outlined in the same green
+   (inset ring, so its size does not change). */
+.header-action-file { background: var(--green); border-color: var(--green); color: #fff; }
+.header-action-file:hover { background: var(--green-deep); border-color: var(--green-deep); }
+.header-action-scan { background: var(--green-wash); border-color: var(--green); box-shadow: inset 0 0 0 1px var(--green); }
+.header-action-scan svg { color: var(--green); }
+.header-action-scan:hover { background: #dcebe1; border-color: var(--green); }
 .header-action:active { transform: scale(.97); }
 .header-action:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 @media (max-width: 767px) {
@@ -2462,9 +2469,6 @@ button.dm-thumb:hover { border-color: var(--green); }
 .layout-title:focus { outline: none; }
 @media (min-width: 640px) { .layout-title { font-size: 2rem; } }
 @media (min-width: 1024px) { .layout-title { font-size: 2.5rem; } }
-/* Two words beside the header buttons: small enough never to be cut off. */
-.layout-title.layout-title-long { font-size: 1.25rem; color: var(--green-deep); }
-@media (min-width: 1400px) { .layout-title.layout-title-long { font-size: 1.6rem; } }
 
 /* Tables scroll horizontally on small screens without stretching the page */
 .table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }

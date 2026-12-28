@@ -6,6 +6,7 @@ import { db, id, toId } from '@/lib/db';
 import { throttle } from '@/lib/rate-limit';
 import { DocumentStatus } from '@/lib/domain/document-status';
 import { ORIGIN_EXTERNAL } from '@/lib/domain/scope';
+import { formatPersonName } from '@/lib/domain/person-name';
 import * as contactNumber from '@/lib/domain/contact-number';
 import { emailCheckRequired, isEmailVerified } from '@/lib/domain/email-verification';
 import { checkFileQuality } from '@/lib/domain/file-quality';
@@ -82,7 +83,7 @@ export async function submitRequest(form: FormData): Promise<SubmitResult> {
   }
 
   const documentType = text(form, 'document_type');
-  const citizenName = text(form, 'citizen_name');
+  const citizenName = formatPersonName(text(form, 'citizen_name'));
   const citizenEmail = text(form, 'citizen_email');
   // Store the contact number in one canonical shape (09XXXXXXXXX) whatever
   // separators or +63 prefix were typed, so follow-up calls and the contact

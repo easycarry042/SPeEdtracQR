@@ -88,11 +88,6 @@ export function StaffQueues({
       }
     }
 
-    // Late requests first; the rest stay newest first.
-    for (const queue of Object.values(byQueue)) {
-      queue.sort((a, b) => Number(b.overSla !== null) - Number(a.overSla !== null));
-    }
-
     return byQueue;
   }, [rows, mine]);
 

@@ -186,5 +186,7 @@ describe('Department-wide staff access and pick-up', () => {
     const firstCallWhere = json(count.mock.calls[0][0].where);
     expect(firstCallWhere).toContain('"assigned_to":null');
     expect(firstCallWhere).toContain('"department_id":1');
+    // Pending work only: returned requests have their own tab.
+    expect(firstCallWhere).not.toContain(DocumentStatus.Returned);
   });
 });

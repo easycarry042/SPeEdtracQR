@@ -61,6 +61,27 @@ export function canViewUnclaimedQueue(actor: Actor | null): boolean {
   return canViewAll(actor) || actor.can('accept documents');
 }
 
+/**
+ * The citizen requests a staff member's dashboard lists besides their own: the
+ * office's, plus unclaimed ones that reached no office.
+ */
+export function staffOfficeScope(actor: Actor): Prisma.documentsWhereInput {
+  if (actor.can('view all documents')) {
+    return {};
+  }
+
+  if (actor.departmentId === null) {
+    return MATCH_NOTHING;
+  }
+
+  return {
+    OR: [
+      { department_id: id(actor.departmentId) },
+      ...(canViewUnclaimedQueue(actor) ? [{ department_id: null, assigned_to: null }] : []),
+    ],
+  };
+}
+
 /** A `where` fragment that matches nothing — the guest case. */
 const MATCH_NOTHING: Prisma.documentsWhereInput = { id: { lt: 0 } };
 

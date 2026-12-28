@@ -39,14 +39,12 @@ function roleLabelOf(actor: Actor): string | null {
 
 export async function AuthenticatedPage({
   title,
-  barTitle,
   pageActions,
   header,
   fixedHeight,
   children,
 }: {
   title: string;
-  barTitle?: string;
   pageActions?: React.ReactNode;
   header?: React.ReactNode;
   fixedHeight?: boolean;
@@ -89,12 +87,12 @@ export async function AuthenticatedPage({
     canScan: actor.can('scan documents') || actor.can('act on internal requests'),
     isSuperAdmin: actor.isSuperAdmin(),
     isAvailable: actor.isAvailable,
+    bellCountsPending: !actor.isSuperAdmin() && !actor.isSupervisor() && !actor.isClerk(),
   };
 
   return (
     <AppShell
       title={title}
-      barTitle={barTitle}
       navUser={navUser}
       headerUser={headerUser}
       badges={badges}

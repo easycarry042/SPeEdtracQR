@@ -5,7 +5,7 @@ import { db, id } from '@/lib/db';
 import { requireActor } from '@/lib/auth/actor';
 import { AuthenticatedPage } from '@/components/shell/authenticated-page';
 import { DocumentStatus, activeValues } from '@/lib/domain/document-status';
-import { canViewUnclaimedQueue, citizenFacing, documentScope } from '@/lib/domain/scope';
+import { citizenFacing, documentScope, staffOfficeScope } from '@/lib/domain/scope';
 import { REVIEW_SELECT, collection } from '@/lib/domain/request-review';
 import { incomingFor } from '@/lib/domain/quarantine';
 import { queueOf, viewFrom } from '@/lib/domain/staff-queue';
@@ -13,7 +13,7 @@ import { routes } from '@/lib/routes';
 import { now, toDateString } from '@/lib/time';
 import { StaffQueues } from './queues';
 
-export const metadata: Metadata = { title: 'Citizen Requests' };
+export const metadata: Metadata = { title: 'Dashboard' };
 
 /** Colleagues' and unassigned requests loaded at once; a person's own are never cut. */
 const MAX_OFFICE_ROWS = 500;
@@ -41,18 +41,6 @@ export default async function StaffDashboardPage({
     status: { in: activeValues() },
   } satisfies Prisma.documentsWhereInput;
 
-  // The office's requests, plus unclaimed ones that reached no office.
-  const officeScope: Prisma.documentsWhereInput = actor.can('view all documents')
-    ? {}
-    : actor.departmentId === null
-      ? { id: { lt: 0 } }
-      : {
-          OR: [
-            { department_id: id(actor.departmentId) },
-            ...(canViewUnclaimedQueue(actor) ? [{ department_id: null, assigned_to: null }] : []),
-          ],
-        };
-
   const [mineRows, officeRows, incoming] = await Promise.all([
     db.documents.findMany({
       where: { ...openCitizenRequests, assigned_to: id(actor.id) },
@@ -63,11 +51,11 @@ export default async function StaffDashboardPage({
       where: {
         AND: [
           openCitizenRequests,
-          officeScope,
+          staffOfficeScope(actor),
           { OR: [{ assigned_to: null }, { assigned_to: { not: id(actor.id) } }] },
         ],
       },
-      orderBy: { status_changed_at: 'desc' },
+      orderBy: { created_at: 'asc' },
       select: REVIEW_SELECT,
       take: MAX_OFFICE_ROWS,
     }),
@@ -76,8 +64,9 @@ export default async function StaffDashboardPage({
     incomingFor(actor),
   ]);
 
+  // Longest waiting first; a new request joins the bottom.
   const documents = [...mineRows, ...officeRows].sort(
-    (a, b) => (b.created_at?.getTime() ?? 0) - (a.created_at?.getTime() ?? 0),
+    (a, b) => (a.created_at?.getTime() ?? 0) - (b.created_at?.getTime() ?? 0) || Number(a.id - b.id),
   );
   const rows = await collection(documents, actor);
 
@@ -115,7 +104,7 @@ export default async function StaffDashboardPage({
   const view = listed ? queueOf(listed) : (viewFrom(tab) ?? 'pending');
 
   return (
-    <AuthenticatedPage title="Citizen Requests" barTitle="Citizen Requests">
+    <AuthenticatedPage title="Dashboard">
       <StaffQueues
         rows={rows}
         incoming={incoming}

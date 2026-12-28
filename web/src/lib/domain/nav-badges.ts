@@ -3,7 +3,7 @@ import { now } from '@/lib/time';
 import type { Actor } from '@/lib/auth/actor';
 import { ROLE_SUPERVISOR } from '@/lib/auth/rbac';
 import { DocumentStatus, activeValues } from '@/lib/domain/document-status';
-import { citizenFacing, internalOnly } from '@/lib/domain/scope';
+import { citizenFacing, internalOnly, staffOfficeScope } from '@/lib/domain/scope';
 import { BOOKING_STATUS, KIND_EQUIPMENT } from '@/lib/domain/lending';
 import { STEP_STATUS } from '@/lib/domain/request-step';
 import { currentRequestStep, currentStepHasCustody, isSoftCopy } from '@/lib/domain/document';
@@ -38,7 +38,7 @@ export async function badgesFor(actor: Actor | null): Promise<Badges> {
 /**
  * Dashboard: a supervisor's unassigned citizen requests (their office's, plus
  * any that reached no office — the same queue their dashboard triages); a staff
- * member's new assignments still to accept.
+ * member's pending requests, the same total as their Pending tab.
  */
 async function homeBadge(actor: Actor): Promise<number> {
   if (actor.hasRole(ROLE_SUPERVISOR)) {
@@ -67,33 +67,19 @@ async function homeBadge(actor: Actor): Promise<number> {
     });
   }
 
-  // Staff: open requests in their department pool to pick up, plus assignments
-  // assigned to them awaiting acceptance or returned for revision.
-  const poolScope =
-    actor.departmentId !== null
-      ? [
-          {
-            assigned_to: null,
-            status: DocumentStatus.Pending,
-            OR: [{ department_id: id(actor.departmentId) }, { department_id: null }],
-          },
-        ]
-      : [];
-
+  // Staff: exactly what their dashboard's Pending tab lists under All
+  // (`queueOf` in staff-queue.ts is the same rule for one row).
   return db.documents.count({
     where: {
       ...citizenFacing,
       deleted_at: null,
-      OR: [
-        ...poolScope,
+      AND: [
+        { OR: [staffOfficeScope(actor), { assigned_to: id(actor.id) }] },
         {
-          assigned_to: id(actor.id),
-          accepted_at: null,
-          status: { in: [DocumentStatus.Pending, DocumentStatus.InProgress] },
-        },
-        {
-          assigned_to: id(actor.id),
-          status: DocumentStatus.Returned,
+          OR: [
+            { status: DocumentStatus.Pending },
+            { status: DocumentStatus.InProgress, OR: [{ assigned_to: null }, { accepted_at: null }] },
+          ],
         },
       ],
     },

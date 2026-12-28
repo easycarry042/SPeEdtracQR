@@ -1,5 +1,6 @@
 'use client';
 
+import { formatPersonName } from '@/lib/domain/person-name';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFormStatus } from 'react-dom';
 import Link from 'next/link';
@@ -953,6 +954,9 @@ export function RequestForm({
                 placeholder="e.g. Juan Cruz"
                 aria-invalid={Boolean(errors.citizen_name)}
                 onChange={() => clearFieldError('citizen_name')}
+                onBlur={(event) => {
+                  event.target.value = formatPersonName(event.target.value);
+                }}
                 className="req-field mt-2"
               />
               <FieldError message={errors.citizen_name} />

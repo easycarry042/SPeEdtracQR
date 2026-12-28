@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { routes } from '@/lib/routes';
 import { ScanDialog } from './scan-dialog';
+import { NavBadge } from './nav-badge';
 import { DutyStatusToggle } from './duty-status-toggle';
 import { logout } from '@/app/(auth)/login/actions';
 
@@ -19,6 +20,8 @@ export type HeaderUser = {
   canScan: boolean;
   isSuperAdmin: boolean;
   isAvailable: boolean;
+  /** Staff: the bell's red number is the pending requests, not unread notices. */
+  bellCountsPending: boolean;
 };
 
 export type BellNotification = {
@@ -40,10 +43,12 @@ export function HeaderActions({
   user,
   notifications,
   unread,
+  pending,
 }: {
   user: HeaderUser;
   notifications: BellNotification[];
   unread: number;
+  pending: number;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState<'bell' | 'account' | null>(null);
@@ -82,7 +87,7 @@ export function HeaderActions({
 
       {/* On every staff page, beside Scan QR Code: filing is not tied to the Internal tab. */}
       {user.canFileInternal ? (
-        <Link href={routes.requestsIndex({ file: '1' })} scroll={false} className="header-action" title="File an internal request">
+        <Link href={routes.requestsIndex({ file: '1' })} scroll={false} className="header-action header-action-file" title="File an internal request">
           <svg fill="none" stroke="currentColor" strokeWidth={2.2} viewBox="0 0 24 24" aria-hidden="true">
             <path strokeLinecap="round" d="M12 5v14M5 12h14" />
           </svg>
@@ -91,7 +96,7 @@ export function HeaderActions({
       ) : null}
 
       {user.canScan ? (
-        <button type="button" className="header-action" onClick={() => setScanning(true)} aria-haspopup="dialog">
+        <button type="button" className="header-action header-action-scan" onClick={() => setScanning(true)} aria-haspopup="dialog">
           <svg fill="none" stroke="currentColor" strokeWidth={1.9} viewBox="0 0 24 24" aria-hidden="true">
             <path
               strokeLinecap="round"
@@ -120,7 +125,9 @@ export function HeaderActions({
             <path strokeLinecap="round" strokeLinejoin="round" d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15L6 16Z" />
             <path strokeLinecap="round" d="M10 20.5a2.2 2.2 0 0 0 4 0" />
           </svg>
-          {unread > 0 ? (
+          {user.bellCountsPending ? (
+            <NavBadge name="home" initial={pending} what="pending" className="header-badge" />
+          ) : unread > 0 ? (
             <span className="header-badge" aria-hidden="true">
               {unread > 99 ? '99+' : unread}
             </span>
