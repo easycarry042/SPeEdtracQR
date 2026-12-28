@@ -226,7 +226,8 @@ export async function desk(at: Date = now()): Promise<Desk> {
         ends_at: { gt: at },
         document: { is: { deleted_at: null, status: { not: DocumentStatus.Denied } } },
       },
-      orderBy: { starts_at: 'asc' },
+      // By when it was requested, like every queue of requests.
+      orderBy: [{ document: { created_at: 'asc' } }, { id: 'asc' }],
       select: BOOKING_INCLUDE,
     }),
 

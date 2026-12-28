@@ -406,7 +406,7 @@ export async function profile(userId: number, viewer: Actor, tab: string) {
         ? (
             await db.documents.findMany({
               where: { assigned_to: user.id, status: { in: activeValues() }, deleted_at: null },
-              orderBy: { status_changed_at: { sort: 'desc', nulls: 'last' } },
+              orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
               select: DOC_SELECT,
             })
           ).map(docRow)
@@ -416,7 +416,7 @@ export async function profile(userId: number, viewer: Actor, tab: string) {
       ? (
           await db.documents.findMany({
             where: { AND: [documentScope(viewer), { status: { in: OPEN_STATUSES }, deleted_at: null, quarantined_at: null }] },
-            orderBy: { created_at: 'desc' },
+            orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
             take: 20,
             select: DOC_SELECT,
           })
@@ -435,7 +435,7 @@ export async function profile(userId: number, viewer: Actor, tab: string) {
                   ? { OR: [{ department_id: id(viewer.departmentId) }, { department_id: null }] }
                   : {}),
               },
-              orderBy: { created_at: 'desc' },
+              orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
               take: 10,
               select: DOC_SELECT,
             })

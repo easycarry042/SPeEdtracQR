@@ -178,12 +178,14 @@ export async function inboxFor(actor: Actor, search = ''): Promise<Inbox> {
     in: [DocumentStatus.Completed, DocumentStatus.Denied, DocumentStatus.Withdrawn],
   };
 
-  const order: Prisma.documentsOrderByWithRelationInput = { created_at: 'desc' };
+  // Open requests: longest waiting first. Closed ones are a record, newest first.
+  const oldestFirst: Prisma.documentsOrderByWithRelationInput[] = [{ created_at: 'asc' }, { id: 'asc' }];
+  const newestFirst: Prisma.documentsOrderByWithRelationInput = { created_at: 'desc' };
 
   if (departmentId === null) {
     const [awaiting, closed] = await Promise.all([
-      db.documents.findMany({ where: { ...base, status: active }, orderBy: order, select: SELECT, take: 200 }),
-      db.documents.findMany({ where: { ...base, status: terminal }, orderBy: order, select: SELECT, take: 200 }),
+      db.documents.findMany({ where: { ...base, status: active }, orderBy: oldestFirst, select: SELECT, take: 200 }),
+      db.documents.findMany({ where: { ...base, status: terminal }, orderBy: newestFirst, select: SELECT, take: 200 }),
     ]);
 
     return {
@@ -205,7 +207,7 @@ export async function inboxFor(actor: Actor, search = ''): Promise<Inbox> {
         status: active,
         request_steps: { some: { status: STEP_STATUS.Current, department_id: key } },
       },
-      orderBy: order,
+      orderBy: oldestFirst,
       select: SELECT,
       take: 200,
     }),
@@ -213,7 +215,7 @@ export async function inboxFor(actor: Actor, search = ''): Promise<Inbox> {
     // Filed by this office and still open.
     db.documents.findMany({
       where: { ...base, status: active, requesting_department_id: key },
-      orderBy: order,
+      orderBy: oldestFirst,
       select: SELECT,
       take: 200,
     }),
@@ -228,7 +230,7 @@ export async function inboxFor(actor: Actor, search = ''): Promise<Inbox> {
           { request_steps: { some: { department_id: key } } },
         ],
       },
-      orderBy: order,
+      orderBy: newestFirst,
       select: SELECT,
       take: 200,
     }),

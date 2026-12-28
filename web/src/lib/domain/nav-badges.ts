@@ -3,7 +3,7 @@ import { now } from '@/lib/time';
 import type { Actor } from '@/lib/auth/actor';
 import { ROLE_SUPERVISOR } from '@/lib/auth/rbac';
 import { DocumentStatus, activeValues } from '@/lib/domain/document-status';
-import { citizenFacing, internalOnly, staffOfficeScope } from '@/lib/domain/scope';
+import { citizenFacing, internalOnly } from '@/lib/domain/scope';
 import { BOOKING_STATUS, KIND_EQUIPMENT } from '@/lib/domain/lending';
 import { STEP_STATUS } from '@/lib/domain/request-step';
 import { currentRequestStep, currentStepHasCustody, isSoftCopy } from '@/lib/domain/document';
@@ -38,7 +38,7 @@ export async function badgesFor(actor: Actor | null): Promise<Badges> {
 /**
  * Dashboard: a supervisor's unassigned citizen requests (their office's, plus
  * any that reached no office — the same queue their dashboard triages); a staff
- * member's pending requests, the same total as their Pending tab.
+ * member's own pending requests: assigned to them and not started yet.
  */
 async function homeBadge(actor: Actor): Promise<number> {
   if (actor.hasRole(ROLE_SUPERVISOR)) {
@@ -67,20 +67,17 @@ async function homeBadge(actor: Actor): Promise<number> {
     });
   }
 
-  // Staff: exactly what their dashboard's Pending tab lists under All
-  // (`queueOf` in staff-queue.ts is the same rule for one row).
+  // Staff: exactly what their dashboard's Pending tab lists under Assigned to me
+  // (`queueOf` in staff-queue.ts is the same rule for one row). Colleagues' and
+  // unassigned requests are not this person's workload.
   return db.documents.count({
     where: {
       ...citizenFacing,
       deleted_at: null,
-      AND: [
-        { OR: [staffOfficeScope(actor), { assigned_to: id(actor.id) }] },
-        {
-          OR: [
-            { status: DocumentStatus.Pending },
-            { status: DocumentStatus.InProgress, OR: [{ assigned_to: null }, { accepted_at: null }] },
-          ],
-        },
+      assigned_to: id(actor.id),
+      OR: [
+        { status: DocumentStatus.Pending },
+        { status: DocumentStatus.InProgress, accepted_at: null },
       ],
     },
   });

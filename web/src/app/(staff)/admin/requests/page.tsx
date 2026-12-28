@@ -36,7 +36,8 @@ export default async function AdminRequestsPage({
    */
   const documents = await db.documents.findMany({
     where: { ...citizenFacing, deleted_at: null },
-    orderBy: { created_at: 'desc' },
+    // Longest waiting first; a new request joins the bottom.
+    orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
     select: REVIEW_SELECT,
   });
 

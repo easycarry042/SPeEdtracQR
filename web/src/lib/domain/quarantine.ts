@@ -57,7 +57,7 @@ export async function incomingFor(actor: Actor): Promise<IncomingRow[]> {
 
   const rows = await db.documents.findMany({
     where: heldFor(actor),
-    orderBy: { quarantined_at: 'desc' },
+    orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
     take: MAX_AT_ONCE,
     select: {
       id: true,

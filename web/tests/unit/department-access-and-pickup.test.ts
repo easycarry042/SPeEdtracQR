@@ -177,15 +177,16 @@ describe('Department-wide staff access and pick-up', () => {
     );
   });
 
-  it('includes department open pool requests in the staff dashboard nav badge', async () => {
+  it('counts only the pending requests assigned to this staff member in the nav badge', async () => {
     count.mockResolvedValue(4);
 
     const badges = await badgesFor(staffDept1);
 
     expect(badges.home).toBe(4);
     const firstCallWhere = json(count.mock.calls[0][0].where);
-    expect(firstCallWhere).toContain('"assigned_to":null');
-    expect(firstCallWhere).toContain('"department_id":1');
+    expect(firstCallWhere).toContain('"assigned_to":14');
+    expect(firstCallWhere).not.toContain('"assigned_to":null');
+    expect(firstCallWhere).not.toContain('department_id');
     // Pending work only: returned requests have their own tab.
     expect(firstCallWhere).not.toContain(DocumentStatus.Returned);
   });
