@@ -31,7 +31,7 @@ export async function announceNewRequest(request: {
       await notifyMany(userIds, {
         event: 'new_ticket',
         title: held ? 'Request held for checking' : 'New request in department pool',
-        body: [...subject, held ? 'Waiting in Incoming / Unverified' : hint].join(' — '),
+        body: [...subject, held ? 'A possible duplicate, waiting to be checked' : hint].join(' — '),
         url,
         tracking_number: trackingNumber,
       });
@@ -46,6 +46,6 @@ export async function announceNewRequest(request: {
   await send(
     staffIds,
     'Ready to claim in your department pool',
-    routes.staffDashboard(held ? { tab: 'incoming' } : { tab: 'pool', open: trackingNumber }),
+    routes.staffDashboard(held ? { tab: 'incoming' } : { tab: 'pending', open: trackingNumber }),
   );
 }

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import type { ReviewRow } from '@/lib/domain/request-review';
+import { queueOf, type StaffQueue, type StaffView } from '@/lib/domain/staff-queue';
 import { ReviewModal } from '@/components/review/review-modal';
 import { RequestTable } from '@/components/review/request-table';
 import { Pager } from '@/components/review/pager';
@@ -15,41 +16,49 @@ import {
 } from '@/components/review/staff-table-filter';
 import { IncomingQueue } from '@/components/review/incoming-queue';
 import type { IncomingRow } from '@/lib/domain/quarantine';
-import { useCompletedHistory } from '@/components/review/use-completed-history';
 import { claimDocument } from '@/app/actions/document';
-
-type Tab = 'incoming' | 'pool' | 'active' | 'department' | 'returned' | 'triage' | 'completed';
 
 const PER_PAGE = 10;
 
+const TABS: ReadonlyArray<{ key: StaffQueue; label: string; emptyTitle: string; emptyBody: string }> = [
+  {
+    key: 'pending',
+    label: 'Pending',
+    emptyTitle: 'No pending requests',
+    emptyBody: 'New requests that nobody has started yet appear here.',
+  },
+  {
+    key: 'ongoing',
+    label: 'Ongoing',
+    emptyTitle: 'No ongoing requests',
+    emptyBody: 'A request moves here once a staff member accepts it.',
+  },
+  {
+    key: 'returned',
+    label: 'Returned for Revisions',
+    emptyTitle: 'No requests returned for revisions',
+    emptyBody: 'Requests sent back to the citizen, or back to staff by the supervisor, appear here.',
+  },
+];
+
 /**
- * The staff cockpit's queues.
- *
- * "Available Pool" displays unassigned requests for their office with one-click "Claim" actions.
- * "My Active" displays requests they are currently handling.
- * "Department Requests" shows all active requests across the department so everyone can see status.
- * "Returned for Revision" highlights requests sent back by the supervisor with notes.
+ * The staff cockpit's queues: Pending, Ongoing and Returned for Revisions, each
+ * over the whole office ("All") or only this person's ("Assigned to me").
  */
 export function StaffQueues({
+  rows,
   incoming,
-  openRequests,
-  triage,
-  active,
-  departmentRequests,
-  returned,
-  completedCount,
-  activeTab,
+  summary,
+  activeView,
+  mineOnly,
   openTracking,
   initialOpen = null,
 }: {
+  rows: ReviewRow[];
   incoming: IncomingRow[];
-  openRequests: ReviewRow[];
-  triage: ReviewRow[];
-  active: ReviewRow[];
-  departmentRequests: ReviewRow[];
-  returned: ReviewRow[];
-  completedCount: number;
-  activeTab: Tab;
+  summary: { overdue: number; newToday: number; returnedToday: number };
+  activeView: StaffView;
+  mineOnly: boolean;
   openTracking: string | null;
   initialOpen?: ReviewRow | null;
 }) {
@@ -57,77 +66,57 @@ export function StaffQueues({
   const pathname = usePathname();
   const params = useSearchParams();
 
-  const [tab, setTab] = useState<Tab>(activeTab);
+  const [view, setView] = useState<StaffView>(activeView);
+  const [mine, setMine] = useState(mineOnly);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<StaffFilterState>(EMPTY_STAFF_FILTER);
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState<ReviewRow | null>(null);
-  const [claimingId, setClaimingId] = useState<number | null>(null);
-  const [claimError, setClaimError] = useState('');
+  const [claiming, setClaiming] = useState(false);
+  const [notice, setNotice] = useState<{ ok: boolean; message: string } | null>(null);
 
-  const history = useCompletedHistory(tab === 'completed', query);
-  const completed = history.data?.rows ?? [];
+  // A bell link followed from this very page changes only the address.
+  useEffect(() => setView(activeView), [activeView]);
+  useEffect(() => setMine(mineOnly), [mineOnly]);
 
-  const myAll = useMemo(() => {
-    const seen = new Set(triage.map((r) => r.id));
-    return [...triage, ...active.filter((r) => !seen.has(r.id))];
-  }, [triage, active]);
+  const queues = useMemo(() => {
+    const byQueue: Record<StaffQueue, ReviewRow[]> = { pending: [], ongoing: [], returned: [] };
 
-  const allLocal = useMemo(() => {
-    const map = new Map<number, ReviewRow>();
-    for (const row of [...openRequests, ...myAll, ...departmentRequests]) {
-      map.set(row.id, row);
+    for (const row of rows) {
+      if (!mine || row.isMine) {
+        byQueue[queueOf(row)].push(row);
+      }
     }
-    return Array.from(map.values());
-  }, [openRequests, myAll, departmentRequests]);
 
-  const typeOptions = useMemo(() => {
-    const source = tab === 'completed' ? completed : allLocal;
-    return source.map((r) => r.documentType);
-  }, [tab, completed, allLocal]);
+    // Late requests first; the rest stay newest first.
+    for (const queue of Object.values(byQueue)) {
+      queue.sort((a, b) => Number(b.overSla !== null) - Number(a.overSla !== null));
+    }
+
+    return byQueue;
+  }, [rows, mine]);
 
   const matches = useMemo(() => {
-    const base =
-      tab === 'pool'
-        ? openRequests
-        : tab === 'triage'
-          ? triage
-          : tab === 'returned'
-            ? returned
-            : tab === 'department'
-              ? departmentRequests
-              : tab === 'active'
-                ? myAll
-                : completed;
+    if (view === 'incoming') {
+      return [];
+    }
+
     const needle = query.trim().toLowerCase();
 
-    return base.filter((r) => {
-      if (!passesStaffFilter(filter, r.documentType, r.submittedOn)) {
-        return false;
-      }
-      if (tab === 'completed') {
-        return true;
-      }
-      if (!needle) {
-        return true;
-      }
-      return [r.citizenName, r.trackingNumber, r.documentType, r.assignedStaff].some((field) =>
-        (field ?? '').toLowerCase().includes(needle),
-      );
-    });
-  }, [tab, openRequests, triage, returned, departmentRequests, myAll, completed, filter, query]);
+    return queues[view].filter(
+      (row) =>
+        passesStaffFilter(filter, row.documentType, row.submittedOn) &&
+        (needle === '' ||
+          [row.citizenName, row.trackingNumber, row.documentType, row.assignedStaff].some((field) =>
+            (field ?? '').toLowerCase().includes(needle),
+          )),
+    );
+  }, [queues, view, filter, query]);
 
-  const pageCount =
-    tab === 'completed'
-      ? (history.data?.lastPage ?? 1)
-      : Math.max(1, Math.ceil(matches.length / PER_PAGE));
-  const total = tab === 'completed' ? (history.data?.total ?? matches.length) : matches.length;
-  const current =
-    tab === 'completed' ? (history.data?.page ?? 1) : Math.min(page, pageCount);
-  const pageItems =
-    tab === 'completed'
-      ? matches
-      : matches.slice((current - 1) * PER_PAGE, current * PER_PAGE);
+  const pageCount = Math.max(1, Math.ceil(matches.length / PER_PAGE));
+  const current = Math.min(page, pageCount);
+  const hasFilter = query.trim() !== '' || staffFilterCount(filter) > 0;
+  const activeTab = TABS.find((entry) => entry.key === view);
 
   useEffect(() => {
     if (!openTracking) {
@@ -135,214 +124,195 @@ export function StaffQueues({
     }
 
     const found =
-      [...openRequests, ...triage, ...active, ...departmentRequests, ...completed].find(
-        (row) => row.trackingNumber === openTracking,
-      ) ?? (initialOpen?.trackingNumber === openTracking ? initialOpen : undefined);
+      rows.find((row) => row.trackingNumber === openTracking) ??
+      (initialOpen?.trackingNumber === openTracking ? initialOpen : undefined);
 
     if (found) {
       setOpen(found);
     }
-  }, [openTracking, openRequests, triage, active, departmentRequests, completed, initialOpen]);
+  }, [openTracking, rows, initialOpen]);
 
   // Keep the open row fresh after an action re-renders the page beneath it.
   useEffect(() => {
-    if (!open) {
-      return;
-    }
-
-    const refreshed = [...openRequests, ...triage, ...active, ...departmentRequests, ...completed].find(
-      (row) => row.id === open.id,
-    );
+    const refreshed = open ? rows.find((row) => row.id === open.id) : undefined;
 
     if (refreshed && refreshed !== open) {
       setOpen(refreshed);
     }
-  }, [openRequests, triage, active, departmentRequests, completed, open]);
+  }, [rows, open]);
 
-  const handleClaim = async (row: ReviewRow) => {
-    if (claimingId) return;
-    setClaimError('');
-    setClaimingId(row.id);
-    try {
-      const res = await claimDocument(row.id);
-      if (res.ok) {
-        router.refresh();
-      } else {
-        setClaimError(res.message);
-      }
-    } finally {
-      setClaimingId(null);
+  /** Put what is on screen in the address, so a refresh or Back keeps it. */
+  function show(next: { view?: StaffView; mine?: boolean }): void {
+    const nextView = next.view ?? view;
+    const nextMine = next.mine ?? mine;
+    const search = new URLSearchParams(params.toString());
+
+    setView(nextView);
+    setMine(nextMine);
+    setPage(1);
+    setNotice(null);
+
+    search.delete('open');
+    search.set('tab', nextView);
+
+    if (nextMine) {
+      search.set('mine', '1');
+    } else {
+      search.delete('mine');
     }
-  };
 
-  const hasFilter = Boolean(query.trim() || staffFilterCount(filter) > 0);
+    router.replace(`${pathname}?${search.toString()}`, { scroll: false });
+  }
+
+  function closeModal(): void {
+    setOpen(null);
+
+    // Left in the address, `open` would bring the modal back on the next refresh.
+    if (params.has('open')) {
+      show({});
+    }
+  }
+
+  async function handleClaim(row: ReviewRow): Promise<void> {
+    if (claiming) {
+      return;
+    }
+
+    setNotice(null);
+    setClaiming(true);
+
+    try {
+      const result = await claimDocument(row.id);
+      setNotice(
+        result.ok ? { ok: true, message: `${row.trackingNumber} is yours. It is now in Ongoing.` } : result,
+      );
+
+      // Refreshed on a refusal too: a colleague probably claimed it first.
+      router.refresh();
+    } finally {
+      setClaiming(false);
+    }
+  }
 
   return (
     <section>
-      <div className="st-toolbar mb-4 flex-wrap justify-between gap-3">
-        <div className="st-tabs" role="tablist" aria-label="My requests">
-          {(
-            [
-              ['pool', 'Available Pool', openRequests.length],
-              ['active', 'My Active', myAll.length],
-              ['department', 'Department Requests', departmentRequests.length],
-              ['returned', 'Returned for Revision', returned.length],
-              ['triage', 'To Accept', triage.length],
-              ['incoming', 'Incoming / Unverified', incoming.length],
-              ['completed', 'Completed', completedCount],
-            ] as const
-          ).map(([key, label, count]) => (
+      <p className="mb-4 flex flex-wrap items-center gap-x-2 text-[length:var(--fs-small)] text-ink-soft">
+        <span className={summary.overdue > 0 ? 'font-semibold text-status-red' : ''}>{summary.overdue} overdue</span>
+        <span aria-hidden="true">·</span>
+        <span>{summary.newToday} new</span>
+        <span aria-hidden="true">·</span>
+        <span>{summary.returnedToday} returned today</span>
+        {incoming.length > 0 || view === 'incoming' ? (
+          <>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              className="font-semibold text-green-deep underline underline-offset-2"
+              aria-pressed={view === 'incoming'}
+              onClick={() => show({ view: 'incoming' })}
+            >
+              {incoming.length} possible duplicate{incoming.length === 1 ? '' : 's'} to check
+            </button>
+          </>
+        ) : null}
+      </p>
+
+      <div className="st-toolbar mb-4 justify-between">
+        <div className="st-tabs" role="group" aria-label="Request status">
+          {TABS.map(({ key, label }) => (
             <button
               key={key}
               type="button"
-              role="tab"
-              aria-selected={tab === key}
-              className={tab === key ? 'on' : ''}
-              onClick={() => {
-                setTab(key as Tab);
-                setPage(1);
-                const next = new URLSearchParams(params.toString());
-                next.set('tab', key);
-                router.replace(`${pathname}?${next.toString()}`, { scroll: false });
-              }}
+              aria-pressed={view === key}
+              className={view === key ? 'on' : ''}
+              onClick={() => show({ view: key })}
             >
-              {label} <span className="st-tab-count">{count}</span>
+              {label} <span className="st-tab-count">{queues[key].length}</span>
             </button>
           ))}
         </div>
 
-        <div className={tab === 'incoming' ? 'hidden' : 'flex min-w-0 flex-1 items-center justify-end gap-3'}>
-          <label htmlFor="staffSearch" className="sr-only">
-            Search requests
-          </label>
-          <div className="st-search">
-            <svg
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              viewBox="0 0 24 24"
-              aria-hidden="true"
-            >
-              <circle cx="11" cy="11" r="7" />
-              <path strokeLinecap="round" d="m20 20-3.5-3.5" />
-            </svg>
-            <input
-              id="staffSearch"
-              type="search"
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
+        {view === 'incoming' ? null : (
+          <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-3 sm:flex-nowrap">
+            <div className="st-tabs st-tabs-quiet max-sm:w-full max-sm:[&>button]:flex-1" role="group" aria-label="Whose requests">
+              <button type="button" aria-pressed={!mine} className={mine ? '' : 'on'} onClick={() => show({ mine: false })}>
+                All
+              </button>
+              <button type="button" aria-pressed={mine} className={mine ? 'on' : ''} onClick={() => show({ mine: true })}>
+                Assigned to me
+              </button>
+            </div>
+
+            <label htmlFor="staffSearch" className="sr-only">
+              Search tracking ID or name
+            </label>
+            <div className="st-search min-w-[11rem] flex-1 basis-0">
+              <svg fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" />
+                <path strokeLinecap="round" d="m20 20-3.5-3.5" />
+              </svg>
+              <input
+                id="staffSearch"
+                type="search"
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setPage(1);
+                }}
+                data-kbd-search
+                placeholder="Search tracking ID or name…"
+              />
+            </div>
+
+            <StaffTableFilter
+              id="staffFilter"
+              value={filter}
+              onChange={(next) => {
+                setFilter(next);
                 setPage(1);
               }}
-              data-kbd-search
-              placeholder="Search"
+              typeOptions={rows.map((row) => row.documentType)}
             />
           </div>
-
-          <StaffTableFilter
-            id="staffFilter"
-            value={filter}
-            onChange={(next) => {
-              setFilter(next);
-              setPage(1);
-            }}
-            typeOptions={typeOptions}
-          />
-        </div>
+        )}
       </div>
 
-      {claimError ? (
-        <p className="mb-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm font-semibold text-status-red" role="alert">
-          {claimError}
+      {notice ? (
+        <p
+          role={notice.ok ? 'status' : 'alert'}
+          className={`mb-3 rounded-lg border px-4 py-2.5 text-sm font-semibold ${
+            notice.ok ? 'border-hairline bg-green-wash text-green-deep' : 'border-red-200 bg-red-50 text-status-red'
+          }`}
+        >
+          {notice.message}
         </p>
       ) : null}
 
-      {tab === 'incoming' ? <IncomingQueue rows={incoming} /> : null}
-
-      <div className={tab === 'incoming' ? 'hidden' : 'st-card'}>
-        <RequestTable
-          rows={pageItems}
-          onOpen={setOpen}
-          onClaim={tab === 'pool' || tab === 'department' ? handleClaim : undefined}
-          showAssignee={tab === 'department' || tab === 'completed' || tab === 'triage'}
-          showStatusPill={tab === 'active' || tab === 'returned' || tab === 'department'}
-          dateHeading={tab === 'completed' ? 'Completed' : 'Date'}
-          actionLabel={
-            tab === 'pool'
-              ? 'Inspect'
-              : tab === 'returned'
-                ? 'Fix & Resubmit'
-                : tab === 'triage'
-                  ? 'Review'
-                  : 'View details'
-          }
-          loading={tab === 'completed' && history.loading && !history.data}
-          emptyTitle={
-            tab === 'completed' && history.failed
-              ? 'Completed requests could not be loaded'
-              : hasFilter
-                ? 'No requests match'
-                : tab === 'pool'
-                  ? 'No unassigned requests in available pool'
-                  : tab === 'department'
-                    ? 'No active requests in your department'
-                    : tab === 'returned'
-                      ? 'No requests returned for revision'
-                      : tab === 'triage'
-                        ? 'Nothing waiting on you'
-                        : tab === 'active'
-                          ? 'No active requests in progress'
-                          : 'Nothing completed yet'
-          }
-          emptyBody={
-            tab === 'completed' && history.failed
-              ? 'Check your connection, then open the tab again.'
-              : hasFilter
+      {activeTab ? (
+        <div className="st-card">
+          <RequestTable
+            rows={matches.slice((current - 1) * PER_PAGE, current * PER_PAGE)}
+            onOpen={setOpen}
+            onClaim={handleClaim}
+            showAssignee={!mine}
+            actionLabel={view === 'pending' ? 'Review' : 'View details'}
+            emptyTitle={hasFilter ? 'No requests match' : activeTab.emptyTitle}
+            emptyBody={
+              hasFilter
                 ? 'Try another search, or loosen the filter.'
-                : tab === 'pool'
-                  ? 'New unassigned requests in your office will appear here with one-click Claim actions.'
-                  : tab === 'department'
-                    ? 'Active requests across your department will appear here so all staff can track their status.'
-                    : tab === 'returned'
-                      ? 'Requests sent back by your supervisor with revision notes will appear here.'
-                      : tab === 'triage'
-                        ? 'New assignments appear here. Accepting one is what lets it move past Pending.'
-                        : tab === 'active'
-                          ? 'Accept an assignment or claim an open request to start work on it.'
-                          : 'Completed requests in your department appear here.'
-          }
-        />
-
-        <Pager
-          page={current}
-          lastPage={pageCount}
-          perPage={tab === 'completed' ? (history.data?.perPage ?? PER_PAGE) : PER_PAGE}
-          total={total}
-          onPage={(target) => {
-            if (tab === 'completed') {
-              void history.load(target);
-            } else {
-              setPage(target);
+                : mine
+                  ? 'Only requests assigned to you are shown. Choose All to see the whole office.'
+                  : activeTab.emptyBody
             }
-          }}
-          disabled={tab === 'completed' && history.loading}
-        />
-      </div>
+          />
 
-      {open ? (
-        <ReviewModal
-          row={open}
-          mode="staff"
-          assignableStaff={[]}
-          onClose={() => {
-            setOpen(null);
+          <Pager page={current} lastPage={pageCount} perPage={PER_PAGE} total={matches.length} onPage={setPage} />
+        </div>
+      ) : (
+        <IncomingQueue rows={incoming} />
+      )}
 
-            if (tab === 'completed') {
-              void history.reload();
-            }
-          }}
-        />
-      ) : null}
+      {open ? <ReviewModal row={open} mode="staff" assignableStaff={[]} onClose={closeModal} /> : null}
     </section>
   );
 }

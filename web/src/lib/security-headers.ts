@@ -1,4 +1,10 @@
 /**
+ * `next dev` runs its scripts through eval; without this no page in the dev
+ * server responds to a click. Never sent by a build (NODE_ENV is production).
+ */
+const DEV_EVAL = process.env.NODE_ENV === 'development' ? " 'unsafe-eval'" : '';
+
+/**
  * HTTP security headers sent on every response (next.config `headers()`).
  *
  * CSP is the missing piece from the old Laravel `SecurityHeaders` stack; the
@@ -9,7 +15,7 @@
  */
 export const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://challenges.cloudflare.com",
+  `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'${DEV_EVAL} https://challenges.cloudflare.com`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self' data:",

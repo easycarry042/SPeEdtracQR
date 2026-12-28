@@ -39,12 +39,14 @@ function roleLabelOf(actor: Actor): string | null {
 
 export async function AuthenticatedPage({
   title,
+  barTitle,
   pageActions,
   header,
   fixedHeight,
   children,
 }: {
   title: string;
+  barTitle?: string;
   pageActions?: React.ReactNode;
   header?: React.ReactNode;
   fixedHeight?: boolean;
@@ -92,6 +94,7 @@ export async function AuthenticatedPage({
   return (
     <AppShell
       title={title}
+      barTitle={barTitle}
       navUser={navUser}
       headerUser={headerUser}
       badges={badges}

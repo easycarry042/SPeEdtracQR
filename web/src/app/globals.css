@@ -2096,6 +2096,8 @@ button.dm-thumb:hover { border-color: var(--green); }
     color: #fff;
     box-shadow: 0 1px 2px rgba(15, 77, 40, .25), 0 2px 6px -2px rgba(15, 77, 40, .3);
 }
+/* A second, quieter toggle beside the tabs: the choice is lifted on white. */
+.st-tabs.st-tabs-quiet button.on { background: var(--paper); color: var(--ink); box-shadow: 0 1px 3px rgba(15, 77, 40, .18); }
 .st-tab-count {
     min-width: 22px; padding: 0 7px;
     border-radius: 9999px;
@@ -2460,6 +2462,9 @@ button.dm-thumb:hover { border-color: var(--green); }
 .layout-title:focus { outline: none; }
 @media (min-width: 640px) { .layout-title { font-size: 2rem; } }
 @media (min-width: 1024px) { .layout-title { font-size: 2.5rem; } }
+/* Two words beside the header buttons: small enough never to be cut off. */
+.layout-title.layout-title-long { font-size: 1.25rem; color: var(--green-deep); }
+@media (min-width: 1400px) { .layout-title.layout-title-long { font-size: 1.6rem; } }
 
 /* Tables scroll horizontally on small screens without stretching the page */
 .table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
