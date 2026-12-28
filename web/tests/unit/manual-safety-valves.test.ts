@@ -99,7 +99,7 @@ describe('Manual Safety Valves (Item 4)', () => {
 
       const result = await releaseToPool(50, staffActor, 'Leaving for field inspection at Barangay 5');
 
-      expect(result.message).toContain('Released SPD-20261025-POOL01 back to the office pool');
+      expect(result.message).toContain('SPD-20261025-POOL01 is back in Pending for another staff member to take');
 
       // Unbinds assigned_to, resets accepted_at and moves status to Pending (open pool)
       expect(updateSpy).toHaveBeenCalledWith(
@@ -118,14 +118,14 @@ describe('Manual Safety Valves (Item 4)', () => {
       // Records internal audit log note
       expect(mockLogOnDocument).toHaveBeenCalledWith(
         50,
-        expect.stringContaining('Released to office pool: Leaving for field inspection'),
+        expect.stringContaining('Passed back to Pending for another staff member: Leaving for field inspection'),
         11,
       );
 
       // Records internal system comment
       expect(mockLogSystemComment).toHaveBeenCalledWith(
         50,
-        expect.stringContaining('Returned to unassigned pool for peers to pick up'),
+        expect.stringContaining('Back in Pending for another staff member to take'),
       );
 
       // Realtime update broadcast
@@ -136,8 +136,8 @@ describe('Manual Safety Valves (Item 4)', () => {
         [2],
         expect.objectContaining({
           event: 'released_to_pool',
-          title: expect.stringContaining('Request returned to pool'),
-          body: expect.stringContaining('Ana Cruz released'),
+          title: expect.stringContaining('Needs another staff member'),
+          body: expect.stringContaining('Ana Cruz passed on'),
         }),
       );
     });
@@ -155,7 +155,7 @@ describe('Manual Safety Valves (Item 4)', () => {
       const updateSpy = vi.spyOn(db.documents, 'update').mockResolvedValue({} as any);
 
       const result = await releaseToPool(50, supervisorActor, 'Supervisor returning stalled request to open pool');
-      expect(result.message).toContain('Released SPD-20261025-POOL01 back to the office pool');
+      expect(result.message).toContain('SPD-20261025-POOL01 is back in Pending for another staff member to take');
       expect(updateSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({ assigned_to: null, status: DocumentStatus.Pending }),

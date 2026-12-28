@@ -531,7 +531,7 @@ export function ReviewActions({
                     disabled={pending}
                     onClick={() => setDialog('release_pool')}
                   >
-                    Release to Pool
+                    Pass to Another Staff
                   </button>
                 </>
               ) : row.status === DocumentStatus.Returned ? (
@@ -776,9 +776,10 @@ export function ReviewActions({
 
       {dialog === 'release_pool' ? (
         <ReasonDialog
-          title="Release to Office Pool"
-          hint="Leaving for field work or an emergency? Releasing this request unbinds your ID, logs an audit note, and places it back in the office's available pool for peers to pick up."
-          submitLabel="Release to Pool"
+          title="Pass to Another Staff"
+          hint="Can't continue with this request? It will go back to Pending so another staff member can take it. Your supervisor will be notified."
+          submitLabel="Pass Request"
+          placeholder="Reason (optional), e.g. On field work until Friday"
           danger
           pending={pending}
           errors={errors}
@@ -909,6 +910,7 @@ function ReasonDialog({
   hint,
   submitLabel,
   required = false,
+  placeholder,
   danger = false,
   pending,
   errors,
@@ -919,6 +921,7 @@ function ReasonDialog({
   hint: string;
   submitLabel: string;
   required?: boolean;
+  placeholder?: string;
   danger?: boolean;
   pending: boolean;
   errors: string[];
@@ -931,6 +934,7 @@ function ReasonDialog({
     <DialogShell title={title} errors={errors}>
       <p className="gate-claim-hint">{hint}</p>
       <textarea
+        placeholder={placeholder}
         className="st-filter-field mt-2 h-auto py-2"
         rows={4}
         value={reason}

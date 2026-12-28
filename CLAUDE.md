@@ -57,7 +57,7 @@ Statuses (`lib/domain/document-status.ts`): **Pending → Ongoing (`in_progress`
 5. **Claim:** borrowed items are handed over on the Resources page only once Ready for Claim (`lending-desk.release` stamps `claimed_at`, never moves the status).
 
 **Absent staff:**
-- **On Duty / On Leave** toggle (`availability.ts`; self, own-office supervisor, or super admin). Going On Leave immediately hands that person's not-yet-accepted requests to another on-duty usual handler, else the pool. Work they already accepted stays theirs until they **Release to Office Pool** or the supervisor **reassigns** it (quick-reassign shows who is On Duty).
+- **On Duty / On Leave** toggle (`availability.ts`; self, own-office supervisor, or super admin). Going On Leave immediately hands that person's not-yet-accepted requests to another on-duty usual handler, else the pool. Work they already accepted stays theirs until they **Pass to Another Staff** (`releaseToPool`: back to Pending, unassigned) or the supervisor **reassigns** it (quick-reassign shows who is On Duty).
 - **Escalation sweep** (`sweeps.reclaimUnacceptedRequests`, 10:00 Manila): requests assigned but not accepted within 2 hours move the same way.
 
 Other rules:

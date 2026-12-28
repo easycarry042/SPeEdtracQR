@@ -941,11 +941,11 @@ export async function releaseToPool(
     },
   });
 
-  const auditNote = `Released to office pool${trimmed ? `: ${trimmed}` : ''}`;
+  const auditNote = `Passed back to Pending for another staff member${trimmed ? `: ${trimmed}` : ''}`;
   await logOnDocument(documentId, auditNote, actor.id);
   await logSystemComment(
     documentId,
-    `Released to office pool by ${actor.name}${trimmed ? ` — ${trimmed}` : ''}. Returned to unassigned pool for peers to pick up.`,
+    `Passed on by ${actor.name}${trimmed ? ` — ${trimmed}` : ''}. Back in Pending for another staff member to take.`,
   );
   await broadcastStatusUpdated(documentId);
 
@@ -958,15 +958,15 @@ export async function releaseToPool(
   await notifyMany(
     supervisors.map((user) => user.id).filter((userId) => userId !== actor.id),
     {
-      title: `Request returned to pool: ${document.tracking_number}`,
-      body: `${actor.name} released ${document.document_type} back to the office pool${trimmed ? ` (${trimmed})` : ''}.`,
+      title: `Needs another staff member: ${document.tracking_number}`,
+      body: `${actor.name} passed on ${document.document_type}${trimmed ? ` (${trimmed})` : ''}. It is back in Pending and unassigned.`,
       url: routes.dashboard({ tab: 'pending', q: document.tracking_number }),
       tracking_number: document.tracking_number,
       event: 'released_to_pool',
     },
   );
 
-  return { message: `Released ${document.tracking_number} back to the office pool.` };
+  return { message: `${document.tracking_number} is back in Pending for another staff member to take.` };
 }
 
 /** Staff sends the request back for citizen revision. */
