@@ -32,7 +32,7 @@ export default async function StaffDashboardPage({
 
   // Finished work moved to History; older links may still ask for the tab.
   if (tab === 'completed') {
-    redirect(routes.history());
+    redirect(routes.history({ tab: 'citizen' }));
   }
 
   const openCitizenRequests = {

@@ -2311,6 +2311,79 @@ button.dm-thumb:hover { border-color: var(--green); }
 .st-page-more:hover { background: var(--green-wash); }
 .st-page-more:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
+/* ── History ──────────────────────────────────────────────────────────────
+   Tabs on the left, the open tab's own search, filters and export on the
+   right; the details dialog is the shared .dm-card with a fact grid, the
+   route and a vertical timeline. */
+.hs-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.hs-tools { display: flex; flex: 1 1 24rem; align-items: center; justify-content: flex-end; gap: 12px; }
+.hs-tools .st-search { flex: 1 1 auto; min-width: 0; }
+.hs-export { height: 46px; flex-shrink: 0; border-radius: 12px; }
+.hs-filter { position: relative; }
+.hs-name { max-width: 26rem; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+
+.hs-overlay { padding: 27px 16px; }
+.hs-tracking { margin-top: 2px; font-size: var(--fs-small); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink-soft); }
+.hs-section { margin-top: 24px; }
+.hs-order, .hs-none { font-size: var(--fs-caption); color: var(--ink-soft); }
+.hs-none { margin-top: 8px; }
+
+.hs-facts {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 24px;
+    padding: 16px 18px;
+    border: 1px solid var(--hairline); border-radius: 12px;
+    background: #fafcfb;
+}
+.hs-facts .is-wide { grid-column: 1 / -1; }
+@media (min-width: 900px) { .hs-facts { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.hs-facts dt { font-size: var(--fs-caption); color: var(--ink-soft); }
+.hs-facts dd { margin-top: 1px; overflow-wrap: anywhere; font-size: var(--fs-small); font-weight: 600; color: var(--ink); }
+
+/* Offices in the order the request went through them. */
+.hs-route { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 8px; font-size: var(--fs-small); font-weight: 600; color: var(--green-deep); }
+.hs-route li:not(:last-child)::after { content: "→"; content: "→" / ""; margin-left: 8px; font-weight: 400; color: var(--ink-soft); }
+.hs-route li.is-waiting { font-weight: 500; color: var(--ink-soft); }
+.hs-route li.is-returned { color: var(--red); }
+
+.hs-timeline { margin-top: 14px; }
+.hs-entry { position: relative; display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 0 14px; padding-bottom: 20px; }
+.hs-entry:last-child { padding-bottom: 0; }
+.hs-entry:not(:last-child)::before { content: ""; position: absolute; left: 13px; top: 30px; bottom: 2px; width: 2px; background: var(--hairline-strong); }
+/* Four looks only: filled = approved or completed, tinted = work moving along,
+   red = declined or returned, hollow = not done yet. The mark tells the rest. */
+.hs-mark { display: flex; width: 28px; height: 28px; align-items: center; justify-content: center; border-radius: 9999px; background: var(--green-wash); color: var(--green-deep); }
+.hs-mark svg { width: 15px; height: 15px; }
+.hs-entry.is-completed .hs-mark, .hs-entry.is-approved .hs-mark { background: var(--green); color: #fff; }
+.hs-entry.is-declined .hs-mark, .hs-entry.is-returned .hs-mark { background: var(--red-wash); color: var(--red); }
+.hs-entry.is-note .hs-mark { background: #eef2ef; color: var(--ink-soft); }
+.hs-entry.is-waiting .hs-mark { border: 2px dashed var(--hairline-strong); background: var(--paper); }
+.hs-title { padding-top: 2px; overflow-wrap: anywhere; font-size: var(--fs-body); font-weight: 700; line-height: 1.4; color: var(--ink); }
+.hs-entry.is-note .hs-title, .hs-entry.is-waiting .hs-title { font-weight: 500; }
+.hs-detail { margin-top: 2px; overflow-wrap: anywhere; font-size: var(--fs-small); color: var(--ink); }
+.hs-who { margin-top: 2px; font-size: var(--fs-caption); color: var(--ink-soft); }
+.hs-who strong { font-weight: 600; color: var(--ink); }
+.hs-when { padding-top: 3px; text-align: right; white-space: nowrap; font-size: var(--fs-caption); color: var(--ink-soft); }
+.hs-when strong { display: block; font-size: var(--fs-small); font-weight: 600; color: var(--ink); }
+
+@media (max-width: 639px) {
+    .hs-bar > .st-tabs { display: flex; width: 100%; }
+    .hs-bar > .st-tabs a { flex: 1 1 0; padding: 0 8px; }
+    .hs-tools { position: relative; flex-basis: 100%; gap: 8px; }
+    /* The panel spans the toolbar rather than hanging off its button. */
+    .hs-filter { position: static; }
+    .hs-filter .st-filter-pop { left: 0; width: auto; }
+    .hs-export { padding: 0 12px; }
+    .hs-overlay { padding: 12px 8px; }
+    .hs-card { height: calc(100dvh / var(--ui-zoom) - 24px); }
+    .hs-card .dm-head { padding-left: 16px; }
+    .hs-card .dm-body { padding: 16px; }
+    /* The time moves under the activity, where a long title has room. */
+    .hs-entry { grid-template-columns: 28px minmax(0, 1fr); }
+    .hs-when { grid-column: 2; padding-top: 2px; text-align: left; white-space: normal; }
+    .hs-when strong { display: inline; font-size: inherit; }
+    .hs-when strong + span::before { content: " · "; }
+}
+
 /* ── Command-centre panels ────────────────────────────────────────────────
    The super admin frame draws its three lower cards softer than the .st-card
    queues: a wider corner, an off-white fill and a thin green edge, so a page

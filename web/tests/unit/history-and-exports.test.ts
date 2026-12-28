@@ -13,7 +13,7 @@ const currentActor = vi.fn();
 const exportCsv = vi.fn();
 
 vi.mock('@/lib/db', () => ({
-  db: { documents: { count, findMany }, departments: { findFirst: vi.fn() } },
+  db: { documents: { count, findMany }, departments: { findFirst: vi.fn(), findMany: vi.fn(async () => []) } },
   toId: Number,
   id: (value: number | bigint) => BigInt(value),
 }));
@@ -100,6 +100,40 @@ describe('history', () => {
     await history.historyPage(actor(['assign documents'], ['Supervisor']), 1, { department: '7' });
     const deptWhere = json(count.mock.calls[0][0].where);
     expect(deptWhere).toContain('"department_id":7');
+  });
+});
+
+describe('history tabs', () => {
+  const listed = async (filters: object): Promise<string> => {
+    await history.historyPage(actor(['advance documents']), 1, filters);
+
+    return json(count.mock.calls[0][0].where);
+  };
+
+  it('keeps internal and citizen requests apart', async () => {
+    expect(await listed({ tab: 'internal' })).toContain('"origin":"internal"');
+
+    count.mockClear();
+    expect(await listed({ tab: 'citizen' })).toContain('"origin":{"not":"internal"}');
+  });
+
+  it('opens on Internal Requests when the address names no tab, or a wrong one', async () => {
+    expect(history.historyTab(undefined)).toBe('internal');
+    expect(history.historyTab('everything')).toBe('internal');
+  });
+
+  it("ignores the other tab's own filter", async () => {
+    expect(await listed({ tab: 'internal', handler: '9', filed_by: '4' })).not.toContain('"assigned_to"');
+
+    count.mockClear();
+    const citizen = await listed({ tab: 'citizen', handler: '9', filed_by: '4' });
+    expect(citizen).toContain('"assigned_to":9');
+    expect(citizen).not.toContain('requesting_department_id":4');
+  });
+
+  it('exports the open tab only', async () => {
+    await history.historyExportRows(actor([]), { tab: 'citizen' });
+    expect(json(findMany.mock.calls[0][0].where)).toContain('"origin":{"not":"internal"}');
   });
 });
 
