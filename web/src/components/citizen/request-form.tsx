@@ -11,6 +11,8 @@ import { ClockTimePickerField } from '@/components/clock-time-picker-field';
 import { addMinutesClamped, timeToMinutes } from '@/lib/client/clock-time';
 import { validateCitizenRequestClient } from '@/lib/client/citizen-request-validation';
 import { uploadFileDirect } from '@/lib/client/direct-upload';
+import { ServiceField } from '@/components/citizen/service-field';
+import { EXTRA_KEYS, servicePlan, type ExtraField } from '@/lib/domain/service-details';
 import { RecaptchaBox } from '@/components/citizen/recaptcha-box';
 import { REQUEST_PURPOSES } from '@/lib/domain/request-purposes';
 
@@ -97,7 +99,8 @@ const FORM_VALUE_KEYS = [
   'needed_date',
   'return_date',
   'needed_by',
-] as const;
+  ...EXTRA_KEYS,
+];
 
 export function collectFormValues(form: FormData): Record<string, string> {
   const values: Record<string, string> = {};
@@ -286,6 +289,9 @@ export function RequestForm({
     [result?.errors, clientFieldErrors],
   );
   const values = result?.values ?? {};
+  // Answers to one type's questions never carry over to another type.
+  const typeValues: Record<string, string> = values.document_type === selected ? values : {};
+  const plan = type ? servicePlan(type.kind, type.name) : null;
 
   const [bookingDate, setBookingDate] = useState(values.booking_date ?? '');
   const [startTime, setStartTime] = useState(values.start_time ?? '09:00');
@@ -293,12 +299,14 @@ export function RequestForm({
   const [neededDate, setNeededDate] = useState(values.needed_date ?? '');
   const [returnDate, setReturnDate] = useState(values.return_date ?? '');
   const [neededBy, setNeededBy] = useState(values.needed_by ?? '');
+  const [extraTimes, setExtraTimes] = useState<Record<string, string>>({});
 
   const selectRequestType = useCallback(
     (nextName: string) => {
       const prevType = selected === '' ? null : (byName.get(selected) ?? null);
       const nextType = nextName === '' ? null : (byName.get(nextName) ?? null);
       setSelected(nextName);
+      setExtraTimes({});
       fileDuplicate.current = false;
       clearFieldError([
         'document_type',
@@ -310,6 +318,7 @@ export function RequestForm({
         'needed_date',
         'return_date',
         'needed_by',
+        ...EXTRA_KEYS,
       ]);
       setResult((prev) => (prev?.duplicate ? null : prev));
       if (nextType?.resourceId !== prevType?.resourceId || nextType?.kind !== prevType?.kind) {
@@ -458,6 +467,22 @@ export function RequestForm({
       release();
     }
   }
+
+  const extraField = (field: ExtraField) => (
+    <ServiceField
+      key={`${selected}:${field.key}`}
+      field={field}
+      initial={typeValues[field.key] ?? ''}
+      error={errors[field.key]}
+      time={extraTimes[field.key] ?? ''}
+      minTime={field.key === 'extra_end' ? extraTimes.extra_start : undefined}
+      onTime={(value) => {
+        setExtraTimes((prev) => ({ ...prev, [field.key]: value }));
+        clearFieldError(['extra_start', 'extra_end']);
+      }}
+      onEdit={() => clearFieldError(field.key)}
+    />
+  );
 
   // The duplicate prompt is a question with its own panel, not a field to fix.
   const errorEntries = Object.entries(errors).filter(([key]) => key !== 'duplicate');
@@ -823,34 +848,43 @@ export function RequestForm({
 
             {/* Service / production requests (e.g. lei making): how many to make,
                 and the date they're needed. No resource is reserved. */}
-            {type?.kind === 'service' ? (
+            {type && plan ? (
               <div className="req-note p-4 sm:p-5">
-                <p className="req-note-title text-base font-bold">Service details</p>
+                <p className="req-note-title text-base font-bold">{plan.heading}</p>
                 <p className="req-note-body mt-1 text-sm leading-relaxed sm:text-base">
-                  Tell us by when you need it, and how many if that applies.
+                  {plan.intro}
                 </p>
                 <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <div>
-                    <label htmlFor="service_quantity" className="req-label">
-                      How many <span className="font-normal text-[#4b5a50]">(optional)</span>
+                  {plan.quantity ? (
+                    <div>
+                      <label htmlFor="service_quantity" className="req-label">
+                        {plan.quantity.label}{' '}
+                        {plan.quantity.required ? (
+                          <span className="req-star">*</span>
+                        ) : (
+                          <span className="font-normal text-[#4b5a50]">(optional)</span>
+                        )}
+                      </label>
+                      <input
+                        id="service_quantity"
+                        type="number"
+                        name="quantity"
+                        min={1}
+                        step={1}
+                        inputMode="numeric"
+                        defaultValue={values.quantity ?? ''}
+                        placeholder="e.g. 10"
+                        aria-invalid={Boolean(errors.quantity)}
+                        onChange={() => clearFieldError('quantity')}
+                        className="req-field mt-2"
+                      />
+                      <FieldError message={errors.quantity} />
+                    </div>
+                  ) : null}
+                  <div className={plan.quantity ? undefined : 'sm:col-span-2'}>
+                    <label htmlFor="needed_by" className="req-label">
+                      {plan.dateLabel} <span className="req-star">*</span>
                     </label>
-                    <input
-                      id="service_quantity"
-                      type="number"
-                      name="quantity"
-                      min={1}
-                      step={1}
-                      inputMode="numeric"
-                      defaultValue={values.quantity ?? ''}
-                      placeholder="e.g. 10"
-                      aria-invalid={Boolean(errors.quantity)}
-                      onChange={() => clearFieldError('quantity')}
-                      className="req-field mt-2"
-                    />
-                    <FieldError message={errors.quantity} />
-                  </div>
-                  <div>
-                    <label htmlFor="needed_by" className="req-label">Date needed</label>
                     <CalendarPickerField
                       id="needed_by"
                       name="needed_by"
@@ -861,12 +895,13 @@ export function RequestForm({
                       }}
                       todayIso={today}
                       minDate={today}
-                      modalTitle="Select Date Needed"
-                      placeholder="Select date needed…"
+                      modalTitle={`Select ${plan.dateLabel}`}
+                      placeholder="Select a date…"
                       ariaInvalid={Boolean(errors.needed_by)}
                     />
                     <FieldError message={errors.needed_by} />
                   </div>
+                  {plan.fields.filter((field) => field.kind === 'time').map(extraField)}
                 </div>
               </div>
             ) : null}
@@ -882,7 +917,8 @@ export function RequestForm({
                   id="details"
                   name="details"
                   key={type.name}
-                  defaultValue={values.details ?? ''}
+                  defaultValue={typeValues.details ?? ''}
+                  placeholder={plan?.mainPlaceholder}
                   required
                   maxLength={1000}
                   aria-invalid={Boolean(errors.details)}
@@ -892,6 +928,9 @@ export function RequestForm({
                 <FieldError message={errors.details} />
               </div>
             ) : null}
+
+            {/* What else this kind of request needs answered. */}
+            {plan?.fields.filter((field) => field.kind !== 'time').map(extraField)}
 
             <div>
               <label htmlFor="purpose" className="req-label">

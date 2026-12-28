@@ -6,6 +6,7 @@
  */
 
 import { EMAIL_MAX, isEmail } from '@/lib/domain/email-address';
+import { answerErrors, servicePlan } from '@/lib/domain/service-details';
 import { purposeProblem } from '@/lib/domain/request-purposes';
 
 export type ClientRequestTypeMeta = {
@@ -171,7 +172,7 @@ export function validateCitizenRequestClient(
 
   const details = str(form, 'details');
   if (type?.detailsLabel && details === '') {
-    errors.details = `Please answer: ${type.detailsLabel}.`;
+    errors.details = `Please answer: ${type.detailsLabel.replace(/[?.:]+$/, '')}.`;
   } else if (details.length > 1000) {
     errors.details = 'Keep this answer to 1,000 characters.';
   }
@@ -225,7 +226,10 @@ export function validateCitizenRequestClient(
       errors.return_date = 'The return date cannot be before the pickup date.';
     }
   } else if (type?.kind === 'service') {
-    const quantityRaw = str(form, 'quantity');
+    const plan = servicePlan(type.kind, type.name)!;
+    Object.assign(errors, answerErrors(plan, (key) => str(form, key), nowManila ?? currentManilaTime()));
+
+    const quantityRaw = plan.quantity ? str(form, 'quantity') : '';
     if (quantityRaw !== '' && parseWholeQuantity(quantityRaw) === null) {
       errors.quantity = 'Please enter a whole number (at least 1), or leave it blank.';
     }

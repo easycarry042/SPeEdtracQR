@@ -17,13 +17,14 @@ import { consumeDirectUpload } from '@/lib/domain/upload-token';
 import * as qr from '@/lib/domain/qr-service';
 import * as receipt from '@/lib/domain/citizen-receipt';
 import * as lending from '@/lib/domain/lending';
+import { EXTRA_KEYS, answerErrors, composeDetails, servicePlan } from '@/lib/domain/service-details';
 import { purposeProblem } from '@/lib/domain/request-purposes';
 import * as submission from '@/lib/domain/request-submission';
 import { logOnDocument } from '@/lib/activity';
 import { passesRecaptcha } from '@/lib/recaptcha';
 import { queueMail } from '@/lib/mail/send';
 import { ticketSubmittedMail } from '@/lib/mail/ticket-submitted';
-import { now, parseNaive } from '@/lib/time';
+import { now, parseNaive, toDateString } from '@/lib/time';
 
 /**
  * Citizen self-service ticket creation (no account).
@@ -59,6 +60,7 @@ function fail(errors: Record<string, string>, form: FormData): SubmitResult {
     'document_type', 'purpose', 'citizen_name', 'citizen_email',
     'citizen_contact', 'details', 'booking_date', 'start_time',
     'end_time', 'quantity', 'needed_date', 'return_date', 'needed_by',
+    ...EXTRA_KEYS,
   ]) {
     const value = text(form, key);
     if (value !== '') {
@@ -154,7 +156,26 @@ export async function submitRequest(form: FormData): Promise<SubmitResult> {
   }
 
   if (type.details_label && details === '') {
-    return fail({ details: `Please answer: ${type.details_label}.` }, form);
+    return fail({ details: `Please answer: ${type.details_label.replace(/[?.:]+$/, '')}.` }, form);
+  }
+
+  const plan = servicePlan(type.kind, type.name);
+
+  if (plan) {
+    const at = now();
+    const problems = answerErrors(plan, (key) => text(form, key), {
+      date: toDateString(at),
+      // Stored times are Manila wall-clock written as UTC, so this reads 24-hour Manila time.
+      time: at.toISOString().slice(11, 16),
+    });
+
+    if (Object.keys(problems).length > 0) {
+      return fail(problems, form);
+    }
+
+    if (plan.quantity === null) {
+      input.quantity = ''; // not asked for this type
+    }
   }
 
   if (type.resource && !type.resource.is_active) {
@@ -262,7 +283,7 @@ export async function submitRequest(form: FormData): Promise<SubmitResult> {
         citizen_email: citizenEmail,
         citizen_contact: citizenContact,
         purpose: purpose === '' ? null : purpose,
-        details: type.details_label && details !== '' ? details : null,
+        details: composeDetails(plan, type.details_label ? details : '', (key) => text(form, key)),
         quantity,
         needed_by: neededBy === null ? null : parseNaive(neededBy),
         status: DocumentStatus.Pending,

@@ -213,6 +213,30 @@ describe('submitRequest screening', () => {
     expect(m.announce).toHaveBeenCalledWith(expect.objectContaining({ held: true }));
   });
 
+  it('checks and saves the fields of a service request, and drops a count it does not ask for', async () => {
+    m.typeFind.mockResolvedValue(
+      requestType({ name: 'Events Set-up', kind: 'service', details_label: 'Venue of the event', request_type_requirements: [] }),
+    );
+    const form = await filledForm(false);
+    form.set('document_type', 'Events Set-up');
+    form.set('details', 'City Plaza');
+    form.set('needed_by', '2999-01-01');
+    form.set('quantity', '5');
+    form.set('extra_start', '13:30');
+    form.set('extra_event', 'Fiesta');
+
+    const refused = await submitRequest(form);
+    expect(refused.errors.extra_needs).toContain('set up');
+    expect(refused.values.extra_event).toBe('Fiesta');
+
+    form.set('extra_needs', 'Stage');
+    await expect(submitRequest(form)).rejects.toThrow('REDIRECT');
+    expect(m.docCreate.mock.calls[0][0].data).toMatchObject({
+      quantity: null,
+      details: 'City Plaza\nStart time: 1:30 PM\nName of the event: Fiesta\nWhat needs to be set up: Stage',
+    });
+  });
+
   it('saves the name in title case', async () => {
     const form = await filledForm();
     form.set('citizen_name', ' leigh  andrew tubo ');

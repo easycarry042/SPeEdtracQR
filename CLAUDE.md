@@ -64,7 +64,7 @@ Other rules:
 - **Requirement checks:** an uploaded file must be opened (`?open=1`) before it can be marked checked (`requirement-review.ts`); nothing uploaded = checked at the counter.
 - **Unapproved bookings hold their slot for 48 hours** (`lending.holdsSlot`); after that others may ask for it and the first approval wins.
 - **Bookings:** approving a booking needs the request assigned and accepted (`lending.ts`, `lending-desk.ts`); Ready for Claim needs the reservation approved (`status-gate.ts`).
-- **CTCAO setup:** each request type has usual handlers and may ask one extra question (`request_types.details_label` → `documents.details`); the public form's Specifications / purpose is a fixed list (`request-purposes.ts`, required). It no longer asks for a description or an office; `documents.description` and `requester_office` hold older requests' answers, still shown to staff. Non-tourism request types are switched off (Request Types page turns them back on).
+- **CTCAO setup:** each request type has usual handlers and may ask one extra question (`request_types.details_label` → `documents.details`); the service types also ask their own fields (`service-details.ts`, by type name: date label, times, quantity or not), saved after that answer as "Label: answer" lines in the same column and split again in the review modal; the public form's Specifications / purpose is a fixed list (`request-purposes.ts`, required). It no longer asks for a description or an office; `documents.description` and `requester_office` hold older requests' answers, still shown to staff. Non-tourism request types are switched off (Request Types page turns them back on).
 
 ## Citizen-facing rules
 

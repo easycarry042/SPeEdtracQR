@@ -40,6 +40,8 @@ const SERVICE_TYPE: ClientRequestTypeMeta = {
   detailsLabel: 'Venue of the event',
 };
 
+const LEI_TYPE: ClientRequestTypeMeta = { ...SERVICE_TYPE, name: 'Lei Making' };
+
 function validIdentityForm(docType = DOCUMENT_TYPE.name): FormData {
   const form = new FormData();
   form.set('document_type', docType);
@@ -156,17 +158,17 @@ describe('citizen-request-validation', () => {
   });
 
   it('validates service optional quantity and due date', () => {
-    const okForm = validIdentityForm(SERVICE_TYPE.name);
+    const okForm = validIdentityForm(LEI_TYPE.name);
     okForm.set('details', 'City Hall Lobby');
     okForm.set('needed_by', '2026-11-28');
-    expect(validateCitizenRequestClient(okForm, SERVICE_TYPE, TODAY, NOW_MANILA)).toEqual({});
+    expect(validateCitizenRequestClient(okForm, LEI_TYPE, TODAY, NOW_MANILA)).toEqual({});
 
-    const badForm = validIdentityForm(SERVICE_TYPE.name);
+    const badForm = validIdentityForm(LEI_TYPE.name);
     badForm.set('details', 'City Hall Lobby');
     badForm.set('quantity', '0');
     badForm.set('needed_by', '2026-11-26');
 
-    const errors = validateCitizenRequestClient(badForm, SERVICE_TYPE, TODAY, NOW_MANILA);
+    const errors = validateCitizenRequestClient(badForm, LEI_TYPE, TODAY, NOW_MANILA);
     expect(errors.quantity).toMatch(/whole number/i);
     expect(errors.needed_by).toMatch(/today or a future/i);
   });

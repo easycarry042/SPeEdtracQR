@@ -1,5 +1,6 @@
 'use client';
 
+import { readDetails, servicePlan } from '@/lib/domain/service-details';
 import { useEffect, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import type { ReviewRow } from '@/lib/domain/request-review';
@@ -80,6 +81,9 @@ export function ReviewModal({
     };
   }, [onClose, qrOpen, row.trackingNumber]);
 
+  // What the citizen answered for this kind of request.
+  const plan = servicePlan(row.requestKind, row.documentType);
+  const details = readDetails(row.requestKind, row.documentType, row.details);
   const visibleLogs = allLogs ? row.logs : row.logs.slice(0, 2);
 
   return (
@@ -323,9 +327,13 @@ export function ReviewModal({
                     ...(row.quantity !== null
                       ? ([['Quantity', String(row.quantity)]] as const)
                       : []),
-                    ...(row.details
-                      ? ([[row.detailsLabel ?? 'Details', row.details]] as const)
+                    ...(plan && row.claimDatePolicy === 'none' && row.requestedClaimDate
+                      ? ([[plan.dateLabel, row.requestedClaimDate]] as const)
                       : []),
+                    ...(details.main ? ([[row.detailsLabel ?? 'Details', details.main]] as const) : []),
+                    ...details.answers
+                      .filter((answer) => !answer.long)
+                      .map((answer) => [answer.label, answer.value] as const),
                     ...(row.department ? ([['Office', row.department]] as const) : []),
                     ...(row.assignedStaff
                       ? ([['Assigned to', row.assignedStaff]] as const)
@@ -338,6 +346,15 @@ export function ReviewModal({
                   </div>
                 ))}
               </dl>
+
+              {details.answers
+                .filter((answer) => answer.long)
+                .map((answer) => (
+                  <div key={answer.label} className="dm-note">
+                    <p className="dm-note-label">{answer.label}</p>
+                    <p className="whitespace-pre-line">{answer.value}</p>
+                  </div>
+                ))}
 
               {row.description ? (
                 <div className="dm-note">
