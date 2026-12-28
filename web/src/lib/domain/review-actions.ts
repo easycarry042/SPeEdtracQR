@@ -10,6 +10,7 @@ import { DocumentStatus, isTerminal, label as statusLabel } from '@/lib/domain/d
 import { statusChangeData, statusOf, unverifiedMandatoryRequirements } from '@/lib/domain/document';
 import { canAssignWithinDepartment, canViewAll } from '@/lib/domain/scope';
 import { needsTriage } from '@/lib/domain/request-review';
+import { TAKEOVER_EVENT, takeoverGround, takeoverRefusal } from '@/lib/domain/takeover';
 import { cancel as cancelBooking, followClaimDate } from '@/lib/domain/lending-desk';
 import { isEquipment } from '@/lib/domain/lending';
 import { claimDatePolicyFor } from '@/lib/domain/request-kinds';
@@ -35,7 +36,10 @@ const SELECT = {
   document_type: true,
   status: true,
   assigned_to: true,
+  assigned_at: true,
   accepted_at: true,
+  status_changed_at: true,
+  assignee: { select: { name: true, is_available: true } },
   department_id: true,
   department: { select: { name: true } },
   citizen_name: true,
@@ -683,7 +687,10 @@ export async function returnToStaff(
   return { message: `Returned ${document.tracking_number} to staff for corrections.` };
 }
 
-/** Staff accepts a supervisor assignment: Pending → In Progress. */
+/**
+ * Staff accepts a supervisor assignment: Pending → In Progress. A colleague may
+ * take it over instead, but only when `takeoverGround` allows it.
+ */
 export async function acceptAssignment(
   documentId: number,
   actor: Actor | null,
@@ -725,23 +732,44 @@ export async function acceptAssignment(
   }
 
   if (isAssignee) {
+    // Atomic: refused if it was taken over or reassigned since it was read.
+    const { count } = await db.documents.updateMany({
+      where: { id: document.id, assigned_to: id(actor.id), accepted_at: null },
+      data: { accepted_at: now(), updated_at: now() },
+    });
+
+    if (count === 0) {
+      throw new ActionError('This request is no longer assigned to you.');
+    }
+
     if (statusOf(document) === DocumentStatus.Pending) {
       await applyAndLog(document, DocumentStatus.InProgress, 'Accepted assignment', actor);
     } else {
       await logOnDocument(documentId, 'Accepted assignment', actor.id);
       await logSystemComment(documentId, `Accepted assignment by ${actor.name}`);
     }
-
-    await db.documents.update({
-      where: { id: document.id },
-      data: { accepted_at: now(), updated_at: now() },
-    });
   } else {
+    const ground = takeoverGround(document, actor);
+
+    if (ground === null) {
+      throw new ActionError(takeoverRefusal(document), 403);
+    }
+
     const stamp = now();
     const from = statusOf(document);
     const shouldMove = from === DocumentStatus.Pending;
     const { count } = await db.documents.updateMany({
-      where: { id: document.id, accepted_at: null },
+      // Atomic: only if it is still the same unaccepted assignment that was just
+      // checked, and (when that is the reason) its assignee is still On Leave.
+      where: {
+        id: document.id,
+        deleted_at: null,
+        status: document.status,
+        assigned_to: document.assigned_to,
+        assigned_at: document.assigned_at,
+        accepted_at: null,
+        ...(ground === 'on_leave' ? { assignee: { is: { is_available: false } } } : {}),
+      },
       data: {
         assigned_to: id(actor.id),
         accepted_at: stamp,
@@ -751,7 +779,33 @@ export async function acceptAssignment(
     });
 
     if (count === 0) {
-      throw new ActionError('This request was already accepted by another handler.');
+      throw new ActionError('This request was just accepted or reassigned. Refresh to see who has it.');
+    }
+
+    const previousName = document.assignee?.name ?? 'another staff member';
+
+    // Its own event, beside the acceptance below: who had it is kept on record.
+    await logOnDocument(
+      documentId,
+      `Picked up by ${actor.name} (was assigned to ${previousName}).`,
+      actor.id,
+      {
+        tracking_number: document.tracking_number,
+        taken_over_by: { id: actor.id, name: actor.name },
+        previously_assigned_to: { id: assignedTo, name: previousName },
+        ground,
+      },
+      TAKEOVER_EVENT,
+    );
+
+    if (assignedTo !== null) {
+      await notifyMany([assignedTo], {
+        title: `Picked up: ${document.tracking_number}`,
+        body: `${actor.name} picked up ${document.tracking_number} that was assigned to you.`,
+        url: routes.staffDashboard({ open: document.tracking_number }),
+        tracking_number: document.tracking_number,
+        event: TAKEOVER_EVENT,
+      });
     }
 
     if (shouldMove) {

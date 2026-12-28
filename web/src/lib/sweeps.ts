@@ -12,6 +12,7 @@ import { sendMail } from '@/lib/mail/send';
 import { holdOverdueMail, slaBreachMail, slaWarningMail } from '@/lib/mail/sla-alerts';
 import * as lendingDesk from '@/lib/domain/lending-desk';
 import { tracking } from '@/lib/config';
+import { ACCEPTANCE_WINDOW_HOURS } from '@/lib/domain/takeover';
 import { addHours, diffInDays, diffInHours, now } from '@/lib/time';
 
 /**
@@ -377,7 +378,7 @@ async function departmentSupervisors(
  * their NavBadges count for unassigned pool requests).
  */
 export async function reclaimUnacceptedRequests(
-  acceptanceWindowHours = 2,
+  acceptanceWindowHours = ACCEPTANCE_WINDOW_HOURS,
   options: {
     /** Only this staff member's assignments (they just went On Leave). */
     assigneeId?: number;
@@ -450,9 +451,17 @@ export async function reclaimUnacceptedRequests(
       }
     }
 
+    // Accepted, taken over or reassigned since the list was read: leave it be.
+    const stillUnaccepted = {
+      id: document.id,
+      assigned_to: document.assigned_to,
+      assigned_at: document.assigned_at,
+      accepted_at: null,
+    };
+
     if (nextAssignee) {
-      await db.documents.update({
-        where: { id: document.id },
+      const { count } = await db.documents.updateMany({
+        where: stillUnaccepted,
         data: {
           assigned_to: id(nextAssignee.id),
           assigned_by: null,
@@ -461,6 +470,10 @@ export async function reclaimUnacceptedRequests(
           updated_at: now(),
         },
       });
+
+      if (count === 0) {
+        continue;
+      }
 
       await logOnDocument(
         documentId,
@@ -495,8 +508,8 @@ export async function reclaimUnacceptedRequests(
 
       reassigned += 1;
     } else {
-      await db.documents.update({
-        where: { id: document.id },
+      const { count } = await db.documents.updateMany({
+        where: stillUnaccepted,
         data: {
           assigned_to: null,
           assigned_by: null,
@@ -505,6 +518,10 @@ export async function reclaimUnacceptedRequests(
           updated_at: now(),
         },
       });
+
+      if (count === 0) {
+        continue;
+      }
 
       await logOnDocument(
         documentId,

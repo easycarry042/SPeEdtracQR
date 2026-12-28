@@ -406,8 +406,16 @@ export function ReviewActions({
         </section>
       ) : null}
 
+      {/* ── A colleague's request, still theirs to accept (takeover.ts) ── */}
+      {mode === 'staff' && row.needsTriage && !row.isMine && row.takeoverBlocked ? (
+        <section className="dm-panel-strong space-y-2 text-[length:var(--fs-small)] text-ink">
+          <p className="font-bold text-green-deep">Awaiting Acceptance</p>
+          <p>{row.takeoverBlocked}</p>
+        </section>
+      ) : null}
+
       {/* ── Staff colleague pick-up: assigned but not yet accepted ── */}
-      {mode === 'staff' && row.needsTriage && !row.isMine ? (
+      {mode === 'staff' && row.needsTriage && !row.isMine && !row.takeoverBlocked ? (
         <section className="dm-panel-strong space-y-2 text-[length:var(--fs-small)] text-ink">
           <p className="font-bold text-green-deep">Awaiting Acceptance</p>
           <p>

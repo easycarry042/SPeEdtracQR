@@ -13,6 +13,7 @@ import { addHours, now } from '@/lib/time';
  */
 const findMany = vi.fn();
 const update = vi.fn();
+const updateMany = vi.fn();
 const bookingFindMany = vi.fn();
 const bookingUpdate = vi.fn();
 const sendMail = vi.fn();
@@ -28,7 +29,7 @@ const requestTypeFindFirst = vi.fn();
 
 vi.mock('@/lib/db', () => ({
   db: {
-    documents: { findMany, update },
+    documents: { findMany, update, updateMany },
     bookings: { findMany: bookingFindMany, update: bookingUpdate },
     request_types: { findFirst: requestTypeFindFirst },
   },
@@ -387,6 +388,7 @@ describe('checkOverdueLoans', () => {
 });
 
 describe('reclaimUnacceptedRequests', () => {
+  beforeEach(() => updateMany.mockReset().mockResolvedValue({ count: 1 }));
   it('reclaims stalled request to department open pool when no alternate handler is available', async () => {
     findMany.mockResolvedValue([unacceptedRow()]);
     resolveAutoDispatch.mockResolvedValue(null);
@@ -397,9 +399,9 @@ describe('reclaimUnacceptedRequests', () => {
     const result = await reclaimUnacceptedRequests(2);
 
     expect(result.counts).toMatchObject({ scanned: 1, reassigned: 0, reclaimedToPool: 1 });
-    expect(update).toHaveBeenCalledWith(
+    expect(updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: 10n },
+        where: expect.objectContaining({ id: 10n, assigned_to: 5n, accepted_at: null }),
         data: expect.objectContaining({
           assigned_to: null,
           assigned_by: null,
@@ -440,9 +442,9 @@ describe('reclaimUnacceptedRequests', () => {
     const result = await reclaimUnacceptedRequests(2);
 
     expect(result.counts).toMatchObject({ scanned: 1, reassigned: 1, reclaimedToPool: 0 });
-    expect(update).toHaveBeenCalledWith(
+    expect(updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: 10n },
+        where: expect.objectContaining({ id: 10n, assigned_to: 5n, accepted_at: null }),
         data: expect.objectContaining({
           assigned_to: 8n,
           assigned_by: null,
@@ -521,7 +523,19 @@ describe('reclaimUnacceptedRequests', () => {
     const result = await reclaimUnacceptedRequests(2);
 
     expect(result.counts).toMatchObject({ scanned: 1, reassigned: 0, reclaimedToPool: 0 });
-    expect(update).not.toHaveBeenCalled();
+    expect(updateMany).not.toHaveBeenCalled();
+    expect(notifyMany).not.toHaveBeenCalled();
+  });
+
+  it('leaves a request alone that was accepted or taken over meanwhile', async () => {
+    findMany.mockResolvedValue([unacceptedRow()]);
+    resolveAutoDispatch.mockResolvedValue(null);
+    updateMany.mockResolvedValue({ count: 0 });
+
+    const result = await reclaimUnacceptedRequests();
+
+    expect(result.counts).toMatchObject({ scanned: 1, reassigned: 0, reclaimedToPool: 0 });
+    expect(logOnDocument).not.toHaveBeenCalled();
     expect(notifyMany).not.toHaveBeenCalled();
   });
 });

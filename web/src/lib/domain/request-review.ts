@@ -33,6 +33,7 @@ import {
 import { requestNotReady, window as lendingWindow } from '@/lib/domain/lending-desk';
 import { SUBJECT } from '@/lib/activity';
 import { citizenFacing } from '@/lib/domain/scope';
+import { TAKEOVER_EVENT, takeoverGround, takeoverRefusal } from '@/lib/domain/takeover';
 import { claimDatePolicyFor, type ClaimDatePolicy } from '@/lib/domain/request-kinds';
 
 /**
@@ -102,6 +103,8 @@ export type ReviewRow = {
   status: string;
   statusLabel: string;
   needsTriage: boolean;
+  /** Why this viewer cannot take over a colleague's unaccepted request yet, or null. */
+  takeoverBlocked: string | null;
   isMine: boolean;
   canAdvance: boolean;
   hasWorkEvidence: boolean;
@@ -199,7 +202,7 @@ export function needsTriage(document: {
 
 /**
  * Status changes per document, newest first, keyed by document id. Only entries
- * that actually moved the status are kept — the activity log also records edits
+ * that actually moved the status, and takeovers, are kept — the activity log also records edits
  * to unrelated columns, which read as noise in a stage log.
  */
 export async function statusLogs(
@@ -214,19 +217,21 @@ export async function statusLogs(
   const rows = await db.activity_log.findMany({
     where: { subject_type: SUBJECT.Document, subject_id: { in: documentIds.map(id) } },
     orderBy: { created_at: 'desc' },
-    select: { subject_id: true, properties: true, created_at: true },
+    select: { subject_id: true, description: true, event: true, properties: true, created_at: true },
   });
 
   for (const row of rows) {
     const to = (row.properties as { attributes?: { status?: string } } | null)?.attributes?.status;
 
-    if (!to || row.subject_id === null) {
+    const takeover = row.event === TAKEOVER_EVENT;
+
+    if ((!to && !takeover) || row.subject_id === null) {
       continue;
     }
 
     const key = toId(row.subject_id);
     const entry = {
-      event: `Updated to ${statusLabel(fromLoose(to))}`,
+      event: takeover ? row.description : `Updated to ${statusLabel(fromLoose(to!))}`,
       time: row.created_at ? formatNaive(row.created_at, 'M j, g:i A') : '',
     };
 
@@ -269,7 +274,8 @@ export const REVIEW_SELECT = {
   needed_by: true,
   claim_date: true,
   department: { select: { name: true, code: true } },
-  assignee: { select: { name: true } },
+  assigned_at: true,
+  assignee: { select: { name: true, is_available: true } },
   document_attachments: { select: { id: true, file_path: true }, orderBy: { sort_order: 'asc' } },
   document_requirements: { select: REQUIREMENT_SELECT, orderBy: { id: 'asc' } },
 } as const;
@@ -296,6 +302,7 @@ type ReviewSource = {
   remarks: string | null;
   supervisor_notes: string | null;
   assigned_to: bigint | null;
+  assigned_at: Date | null;
   accepted_at: Date | null;
   department_id?: bigint | null;
   created_at: Date | null;
@@ -304,7 +311,7 @@ type ReviewSource = {
   needed_by: Date | null;
   claim_date: Date | null;
   department: { name: string; code: string } | null;
-  assignee: { name: string } | null;
+  assignee: { name: string; is_available: boolean } | null;
   document_attachments: Array<{ id: bigint; file_path: string }>;
   document_requirements: Array<Parameters<typeof requirementPayload>[1]>;
 };
@@ -615,6 +622,10 @@ export async function forModal(
     status: document.status,
     statusLabel: statusLabel(stage),
     needsTriage: needsTriage(document),
+    takeoverBlocked:
+      actor !== null && assignedTo !== actor.id && needsTriage(document) && takeoverGround(document, actor) === null
+        ? takeoverRefusal(document)
+        : null,
     isMine: actor !== null && assignedTo !== null && assignedTo === actor.id,
     // Whether the viewing user can actually drive this document's status
     // forward — lets the cockpit disable the controls instead of rendering an

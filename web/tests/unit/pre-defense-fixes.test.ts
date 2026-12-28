@@ -3,7 +3,7 @@ import type { Actor } from '@/lib/auth/actor';
 import { DocumentStatus } from '@/lib/domain/document-status';
 import { claimDatePolicyFor } from '@/lib/domain/request-kinds';
 import { db } from '@/lib/db';
-import { today, toDateString } from '@/lib/time';
+import { addHours, now, today, toDateString } from '@/lib/time';
 
 vi.mock('@/lib/realtime', () => ({
   broadcastStatusUpdated: vi.fn().mockResolvedValue(undefined),
@@ -176,6 +176,8 @@ describe('Pre-defense fixes (Issues 1–6)', () => {
         document_type: 'City Plaza Reservation',
         status: DocumentStatus.Pending,
         assigned_to: 11n, // Ana Cruz
+        assigned_at: addHours(now(), -3),
+        assignee: { name: 'Ana Cruz', is_available: true },
         accepted_at: null,
         department_id: 1n,
         department: { name: 'City Tourism, Culture and Arts Office' },
@@ -196,7 +198,7 @@ describe('Pre-defense fixes (Issues 1–6)', () => {
       expect(res.message).toBe('Accepted SPD-20261126-PLAZA2. It is now Ongoing.');
       expect(updateManySpy).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { id: 88n, accepted_at: null },
+          where: expect.objectContaining({ id: 88n, assigned_to: 11n, accepted_at: null }),
           data: expect.objectContaining({
             assigned_to: 12n,
             status: DocumentStatus.InProgress,

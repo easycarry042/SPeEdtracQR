@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Actor } from '@/lib/auth/actor';
 import { ROLE_STAFF, ROLE_SUPERVISOR, type Permission } from '@/lib/auth/rbac';
 import { DocumentStatus } from '@/lib/domain/document-status';
+import { addHours, now } from '@/lib/time';
 
 const {
   findFirst,
@@ -127,6 +128,8 @@ describe('Department-wide staff access and pick-up', () => {
       document_type: 'Lei Making',
       status: DocumentStatus.Pending,
       assigned_to: 11n,
+      assigned_at: addHours(now(), -3),
+      assignee: { name: 'Ben Santos', is_available: true },
       accepted_at: null,
       department_id: 1n,
       department: { name: 'CTCAO' },
@@ -144,7 +147,7 @@ describe('Department-wide staff access and pick-up', () => {
     expect(result.message).toBe('Accepted SPD-20261211-POOL90. It is now Ongoing.');
     expect(updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: 90n, accepted_at: null },
+        where: expect.objectContaining({ id: 90n, assigned_to: 11n, accepted_at: null }),
         data: expect.objectContaining({
           assigned_to: 14n,
           status: DocumentStatus.InProgress,
@@ -160,6 +163,8 @@ describe('Department-wide staff access and pick-up', () => {
       document_type: 'Lei Making',
       status: DocumentStatus.Pending,
       assigned_to: 11n,
+      assigned_at: addHours(now(), -3),
+      assignee: { name: 'Ben Santos', is_available: true },
       accepted_at: null,
       department_id: 1n,
       department: { name: 'CTCAO' },

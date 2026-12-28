@@ -10,6 +10,7 @@ import { DocumentStatus } from '@/lib/domain/document-status';
  */
 const findFirst = vi.fn();
 const update = vi.fn();
+const updateMany = vi.fn().mockResolvedValue({ count: 1 });
 const validate = vi.fn();
 const postComment = vi.fn();
 const notifyOfficeOfProgress = vi.fn();
@@ -19,7 +20,7 @@ const usersWithRole = vi.fn();
 const unverifiedMandatoryRequirements = vi.fn();
 
 vi.mock('@/lib/db', () => ({
-  db: { documents: { findFirst, update } },
+  db: { documents: { findFirst, update, updateMany } },
   toId: (value: bigint | number) => Number(value),
   id: (value: number | bigint) => BigInt(value),
 }));
