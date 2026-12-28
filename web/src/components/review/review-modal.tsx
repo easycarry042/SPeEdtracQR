@@ -307,7 +307,7 @@ export function ReviewModal({
             ) : null}
 
             {/* Reservation: the chairs or venue this request books */}
-            {row.booking ? <BookingCard booking={row.booking} mode={mode} /> : null}
+            {row.booking ? <BookingCard booking={row.booking} mode={mode} canDecide={row.canAdvance} /> : null}
 
             {/* More Info */}
             <section className="mt-7">
@@ -562,9 +562,12 @@ export function ReviewModal({
 function BookingCard({
   booking,
   mode,
+  canDecide,
 }: {
   booking: NonNullable<ReviewRow['booking']>;
   mode: ReviewMode;
+  /** The request is this person's, or they supervise it. */
+  canDecide: boolean;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -578,6 +581,7 @@ function BookingCard({
     booking.state === 'pending' &&
     !booking.notReady &&
     booking.canManage &&
+    canDecide &&
     !booking.clash &&
     !(booking.isEquipment && booking.serviceable === 0);
 

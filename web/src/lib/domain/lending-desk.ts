@@ -6,6 +6,8 @@ import { queueMail } from '@/lib/mail/send';
 import { OUTCOME, type BookingOutcome, bookingUpdatedMail } from '@/lib/mail/booking-updated';
 import { DocumentStatus, isTerminal, label as statusLabel } from '@/lib/domain/document-status';
 import { statusOf } from '@/lib/domain/document';
+import type { Actor as SignedIn } from '@/lib/auth/actor';
+import { bookingOwnerRefusal } from '@/lib/domain/booking-ownership';
 import { logSystemComment } from '@/lib/domain/comments';
 import {
   BOOKING_STATUS,
@@ -233,6 +235,13 @@ export function requestNotReady(loaded: LoadedBooking): Refusal {
   }
 
   return null;
+}
+
+/** `bookingOwnerRefusal` for a booking by id: the check every decision on one starts with. */
+export async function notYoursToDecide(bookingId: number, actor: SignedIn | null): Promise<Refusal> {
+  const loaded = await loadBooking(bookingId);
+
+  return loaded ? bookingOwnerRefusal(loaded.document, actor) : 'That booking no longer exists.';
 }
 
 /**

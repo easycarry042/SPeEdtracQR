@@ -363,71 +363,75 @@ function DayItem({ booking, onNotice }: { booking: CalendarBooking; onNotice: (n
         {booking.conflict ? <span className="pill p-red">Overlaps another booking</span> : null}
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        {booking.status !== 'approved' ? (
-          <form
-            className="flex items-center gap-1.5"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void run(
-                () => approveBooking(booking.id, booking.isEquipment ? Number(quantity) : null),
-                {
-                  title: `Approve this booking of ${booking.resource}?`,
-                  message: 'The slot is held and the requester is told.',
-                  confirmLabel: 'Approve',
-                },
-              );
-            }}
+      {booking.ownerOnly ? (
+        <p className="bk-item-meta">{booking.ownerOnly}</p>
+      ) : (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {booking.status !== 'approved' ? (
+            <form
+              className="flex items-center gap-1.5"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void run(
+                  () => approveBooking(booking.id, booking.isEquipment ? Number(quantity) : null),
+                  {
+                    title: `Approve this booking of ${booking.resource}?`,
+                    message: 'The slot is held and the requester is told.',
+                    confirmLabel: 'Approve',
+                  },
+                );
+              }}
+            >
+              {/* Equipment: how many are being lent, defaulting to the citizen's ask. */}
+              {booking.isEquipment ? (
+                <>
+                  <label className="sr-only" htmlFor={`bk-qty-${booking.id}`}>
+                    How many to lend
+                  </label>
+                  <input
+                    id={`bk-qty-${booking.id}`}
+                    type="number"
+                    min={1}
+                    step={1}
+                    required
+                    inputMode="numeric"
+                    value={quantity}
+                    onChange={(event) => setQuantity(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (['.', ',', 'e', 'E', '-', '+'].includes(event.key)) {
+                        event.preventDefault();
+                      }
+                    }}
+                    className="st-filter-field inv-num !h-[var(--control-h-sm)]"
+                  />
+                </>
+              ) : null}
+              <button type="submit" disabled={pending} className="cr-btn cr-btn-sm cr-btn-primary">
+                Approve
+              </button>
+            </form>
+          ) : null}
+          <button type="button" onClick={() => setResched(!resched)} className="cr-btn cr-btn-sm">
+            Reschedule
+          </button>
+          <button
+            type="button"
+            disabled={pending}
+            className="cr-btn cr-btn-sm cr-btn-danger"
+            onClick={() =>
+              void run(() => cancelBooking(booking.id), {
+                title: 'Cancel this booking?',
+                message: 'The slot will be freed.',
+                confirmLabel: 'Cancel booking',
+                cancelLabel: 'Keep it',
+                tone: 'danger',
+              })
+            }
           >
-            {/* Equipment: how many are being lent, defaulting to the citizen's ask. */}
-            {booking.isEquipment ? (
-              <>
-                <label className="sr-only" htmlFor={`bk-qty-${booking.id}`}>
-                  How many to lend
-                </label>
-                <input
-                  id={`bk-qty-${booking.id}`}
-                  type="number"
-                  min={1}
-                  step={1}
-                  required
-                  inputMode="numeric"
-                  value={quantity}
-                  onChange={(event) => setQuantity(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (['.', ',', 'e', 'E', '-', '+'].includes(event.key)) {
-                      event.preventDefault();
-                    }
-                  }}
-                  className="st-filter-field inv-num !h-[var(--control-h-sm)]"
-                />
-              </>
-            ) : null}
-            <button type="submit" disabled={pending} className="cr-btn cr-btn-sm cr-btn-primary">
-              Approve
-            </button>
-          </form>
-        ) : null}
-        <button type="button" onClick={() => setResched(!resched)} className="cr-btn cr-btn-sm">
-          Reschedule
-        </button>
-        <button
-          type="button"
-          disabled={pending}
-          className="cr-btn cr-btn-sm cr-btn-danger"
-          onClick={() =>
-            void run(() => cancelBooking(booking.id), {
-              title: 'Cancel this booking?',
-              message: 'The slot will be freed.',
-              confirmLabel: 'Cancel booking',
-              cancelLabel: 'Keep it',
-              tone: 'danger',
-            })
-          }
-        >
-          Cancel
-        </button>
-      </div>
+            Cancel
+          </button>
+        </div>
+      )}
 
       {resched ? (
         <form

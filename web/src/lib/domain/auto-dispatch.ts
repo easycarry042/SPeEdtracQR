@@ -26,6 +26,8 @@ export type AutoDispatchResult = {
 export async function resolveAutoDispatch(
   requestTypeId: bigint | number | null | undefined,
   excludeUserIds: number[] = [],
+  /** 'main_first' always picks the first On Duty handler in the type's own order. */
+  order: 'rotate' | 'main_first' = 'rotate',
 ): Promise<AutoDispatchResult> {
   if (!requestTypeId) {
     return null;
@@ -70,7 +72,7 @@ export async function resolveAutoDispatch(
     return null;
   }
 
-  if (activeHandlers.length === 1) {
+  if (activeHandlers.length === 1 || order === 'main_first') {
     const user = activeHandlers[0].user;
     return { id: toId(user.id), name: user.name, email: user.email };
   }

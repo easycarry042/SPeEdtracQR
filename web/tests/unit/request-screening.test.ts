@@ -24,6 +24,7 @@ const m = vi.hoisted(() => ({
   verify: vi.fn(),
   queueMail: vi.fn(),
   announce: vi.fn(),
+  assignOnArrival: vi.fn(),
   readPrivate: vi.fn(),
 }));
 
@@ -66,6 +67,7 @@ vi.mock('@/lib/mail/send', async (original) => ({
   ...(await original<typeof import('@/lib/mail/send')>()),
   queueMail: m.queueMail,
 }));
+vi.mock('@/lib/domain/assign-on-arrival', () => ({ assignOnArrival: m.assignOnArrival }));
 vi.mock('@/lib/domain/new-request-notice', () => ({ announceNewRequest: m.announce }));
 vi.mock('@/lib/activity', () => ({ logOnDocument: vi.fn(), logOnResource: vi.fn() }));
 vi.mock('@/lib/storage', () => ({
@@ -174,9 +176,10 @@ describe('submitRequest screening', () => {
     expect(data).not.toHaveProperty('requester_office');
   });
 
-  it('files a request straight into the pool, not held', async () => {
+  it('files a request straight into Pending, with its usual handler', async () => {
     await expect(submitRequest(await filledForm())).rejects.toThrow('REDIRECT /request/submitted');
     expect(m.docCreate.mock.calls[0][0].data).toMatchObject({ quarantined_at: null, quarantine_reason: null });
+    expect(m.assignOnArrival).toHaveBeenCalledTimes(1);
     expect(m.announce).toHaveBeenCalledWith(expect.objectContaining({ held: false, departmentId: 3 }));
   });
 
@@ -210,6 +213,7 @@ describe('submitRequest screening', () => {
     const { data } = m.docCreate.mock.calls[0][0];
     expect(data.quarantined_at).toBeInstanceOf(Date);
     expect(data.quarantine_reason).toBe('Possible duplicate of SPD-20261217-OLD234');
+    expect(m.assignOnArrival).not.toHaveBeenCalled();
     expect(m.announce).toHaveBeenCalledWith(expect.objectContaining({ held: true }));
   });
 
@@ -357,7 +361,7 @@ describe('Incoming / Unverified', () => {
   it('accepting clears the hold and bells the office', async () => {
     m.docFindMany.mockResolvedValue([held]);
 
-    expect((await acceptIncoming(actor(['accept documents']), [50])).message).toBe('1 request moved to the pool.');
+    expect((await acceptIncoming(actor(['accept documents']), [50])).message).toBe('1 request moved to Pending.');
     expect(m.docUpdateMany.mock.calls[0][0].data).toMatchObject({ quarantined_at: null });
     expect(m.announce).toHaveBeenCalledWith(expect.objectContaining({ held: false }));
   });

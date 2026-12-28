@@ -608,7 +608,11 @@ function LoanRowBody({
             <td className="muted">
               {loan.isEquipment ? loan.requested.toLocaleString('en-US') : '—'}
             </td>
-            {loan.notReady ? (
+            {loan.ownerOnly ? (
+              <td colSpan={2}>
+                <p className="text-right text-[12px] text-ink-soft">{loan.ownerOnly}</p>
+              </td>
+            ) : loan.notReady ? (
               <td colSpan={2}>
                 <div className="flex flex-wrap items-center justify-end gap-2">
                   <span className="text-right text-[12px] text-ink-soft">{loan.notReady}</span>
@@ -771,22 +775,24 @@ function LoanRowBody({
                 >
                   Hand over
                 </button>
-                <button
-                  type="button"
-                  className="cr-btn cr-btn-sm cr-btn-danger"
-                  disabled={pending}
-                  onClick={() =>
-                    void run(() => cancelLoan(loan.bookingId), {
-                      title: 'Cancel this borrowing?',
-                      message: 'The items are freed for others.',
-                      confirmLabel: 'Cancel borrowing',
-                      cancelLabel: 'Keep it',
-                      tone: 'danger',
-                    })
-                  }
-                >
-                  Cancel
-                </button>
+                {loan.ownerOnly ? null : (
+                  <button
+                    type="button"
+                    className="cr-btn cr-btn-sm cr-btn-danger"
+                    disabled={pending}
+                    onClick={() =>
+                      void run(() => cancelLoan(loan.bookingId), {
+                        title: 'Cancel this borrowing?',
+                        message: 'The items are freed for others.',
+                        confirmLabel: 'Cancel borrowing',
+                        cancelLabel: 'Keep it',
+                        tone: 'danger',
+                      })
+                    }
+                  >
+                    Cancel
+                  </button>
+                )}
               </div>
             </td>
           </>

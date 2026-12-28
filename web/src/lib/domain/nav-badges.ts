@@ -184,7 +184,8 @@ async function resourcesBadge(actor: Actor): Promise<number> {
           is: {
             deleted_at: null,
             status: { in: activeValues() },
-            assigned_to: { not: null },
+            // Staff decide only their own requests' bookings (booking-ownership.ts).
+            assigned_to: actor.can('assign documents') ? { not: null } : id(actor.id),
             accepted_at: { not: null },
           },
         },

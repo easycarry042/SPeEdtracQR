@@ -14,11 +14,11 @@ export const dynamic = 'force-dynamic';
  * reschedule and cancel run the Resources page's lending rules.
  */
 export default async function BookingsPage() {
-  await requirePermission('manage bookings');
+  const actor = await requirePermission('manage bookings');
 
   return (
     <AuthenticatedPage title="Booking" fixedHeight>
-      <BookingCalendar data={await calendar()} />
+      <BookingCalendar data={await calendar(actor)} />
     </AuthenticatedPage>
   );
 }

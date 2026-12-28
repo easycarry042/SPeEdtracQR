@@ -23,6 +23,8 @@ import {
   unitsReserved,
 } from '@/lib/domain/lending';
 import { loadBooking, requestNotReady } from '@/lib/domain/lending-desk';
+import { bookingOwnerRefusal } from '@/lib/domain/booking-ownership';
+import type { Actor } from '@/lib/auth/actor';
 import { DocumentStatus } from '@/lib/domain/document-status';
 
 /**
@@ -65,6 +67,8 @@ export type LoanRow = {
   serviceable: number | null;
   /** Approval waits for the request's own order: assigned, then accepted. */
   notReady: string | null;
+  /** Why this viewer may not approve or cancel it (a colleague's request), or null. */
+  ownerOnly: string | null;
   clash: boolean;
   defaultReturnDate?: string;
   minReturnDate?: string;
@@ -109,6 +113,7 @@ const BOOKING_INCLUDE = {
       citizen_contact: true,
       citizen_email: true,
       deleted_at: true,
+      assigned_to: true,
       assignee: { select: { name: true } },
     },
   },
@@ -146,13 +151,14 @@ type BookingSource = {
     citizen_contact: string | null;
     citizen_email: string | null;
     deleted_at: Date | null;
+    assigned_to: bigint | null;
     assignee: { name: string } | null;
   } | null;
   releaser: { name: string } | null;
   receiver: { name: string } | null;
 };
 
-async function loanRow(source: BookingSource, at: Date): Promise<LoanRow> {
+async function loanRow(source: BookingSource, at: Date, actor: Actor | null): Promise<LoanRow> {
   const booking = hydrateBooking(source);
   const resource = source.resource ? { ...source.resource, id: toId(source.resource.id) } : null;
   const document = source.document;
@@ -209,6 +215,13 @@ async function loanRow(source: BookingSource, at: Date): Promise<LoanRow> {
     free,
     serviceable: equipment && resource ? serviceableUnits(resource) : null,
     notReady,
+    ownerOnly: bookingOwnerRefusal(
+      document && {
+        assigned_to: document.assigned_to === null ? null : toId(document.assigned_to),
+        assigneeName: document.assignee?.name ?? null,
+      },
+      actor,
+    ),
     clash,
     defaultReturnDate:
       booking.ends_at.getTime() < at.getTime()
@@ -218,7 +231,7 @@ async function loanRow(source: BookingSource, at: Date): Promise<LoanRow> {
   };
 }
 
-export async function desk(at: Date = now()): Promise<Desk> {
+export async function desk(at: Date = now(), actor: Actor | null = null): Promise<Desk> {
   const [toApprove, open, returned] = await Promise.all([
     db.bookings.findMany({
       where: {
@@ -257,9 +270,9 @@ export async function desk(at: Date = now()): Promise<Desk> {
   ]);
 
   const [approveRows, openRows, returnedRows] = await Promise.all([
-    Promise.all(toApprove.map((row) => loanRow(row, at))),
-    Promise.all(open.map((row) => loanRow(row, at))),
-    Promise.all(returned.map((row) => loanRow(row, at))),
+    Promise.all(toApprove.map((row) => loanRow(row, at, actor))),
+    Promise.all(open.map((row) => loanRow(row, at, actor))),
+    Promise.all(returned.map((row) => loanRow(row, at, actor))),
   ]);
 
   const inState = (...states: LendingState[]) => (row: LoanRow) => states.includes(row.state);

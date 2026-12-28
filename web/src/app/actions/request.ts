@@ -11,6 +11,7 @@ import * as contactNumber from '@/lib/domain/contact-number';
 import { checkFileQuality } from '@/lib/domain/file-quality';
 import { checkFileSignature } from '@/lib/domain/file-signatures';
 import { recentDuplicate, spendDailyAllowance } from '@/lib/domain/filing-limits';
+import { assignOnArrival } from '@/lib/domain/assign-on-arrival';
 import { announceNewRequest } from '@/lib/domain/new-request-notice';
 import * as uploadRules from '@/lib/domain/upload-rules';
 import { consumeDirectUpload } from '@/lib/domain/upload-token';
@@ -249,8 +250,8 @@ export async function submitRequest(form: FormData): Promise<SubmitResult> {
   const trackingNumber = await qr.generateTrackingNumber();
   const timestamp = now();
 
-  // Route new citizen requests directly into the department's open pool so any
-  // staff member in that department can pick them up and process them.
+  // Saved unassigned; once it is complete, `assignOnArrival` below gives it to
+  // the type's usual handler. A held duplicate waits for staff to accept it.
 
   // The request and its reservation are saved together. For a facility the
   // resource's bookings are locked first and the clash check runs again, so
@@ -371,12 +372,15 @@ export async function submitRequest(form: FormData): Promise<SubmitResult> {
 
   await logOnDocument(documentId, 'Citizen submitted online request');
 
+  const assignee = duplicateOf === null ? await assignOnArrival(documentId, documentType) : null;
+
   await announceNewRequest({
     trackingNumber,
     documentType,
     citizenName,
     departmentId: type.department_id === null ? null : toId(type.department_id),
     held: duplicateOf !== null,
+    assignee,
   });
 
   queueMail(

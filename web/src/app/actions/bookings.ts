@@ -13,8 +13,13 @@ import { parseNaive } from '@/lib/time';
  */
 export type BookingResult = { ok: boolean; message: string };
 
-async function allowed(): Promise<boolean> {
-  return Boolean((await currentActor())?.can('manage bookings'));
+/** Null when this person may decide the booking, else why not. */
+async function refusedFor(bookingId: number): Promise<string | null> {
+  const actor = await currentActor();
+
+  return actor?.can('manage bookings')
+    ? await lending.notYoursToDecide(bookingId, actor)
+    : 'This action is unauthorized.';
 }
 
 function done(refusal: string | null, success: string): BookingResult {
@@ -24,8 +29,10 @@ function done(refusal: string | null, success: string): BookingResult {
 }
 
 export async function approveBooking(bookingId: number, quantity: number | null): Promise<BookingResult> {
-  if (!(await allowed())) {
-    return { ok: false, message: 'This action is unauthorized.' };
+  const refused = await refusedFor(bookingId);
+
+  if (refused) {
+    return { ok: false, message: refused };
   }
 
   if (quantity !== null && (!Number.isInteger(quantity) || quantity < 1 || quantity > 100_000)) {
@@ -36,8 +43,10 @@ export async function approveBooking(bookingId: number, quantity: number | null)
 }
 
 export async function rescheduleBooking(bookingId: number, startsAt: string, endsAt: string): Promise<BookingResult> {
-  if (!(await allowed())) {
-    return { ok: false, message: 'This action is unauthorized.' };
+  const refused = await refusedFor(bookingId);
+
+  if (refused) {
+    return { ok: false, message: refused };
   }
 
   const starts = parseNaive(startsAt);
@@ -55,8 +64,10 @@ export async function rescheduleBooking(bookingId: number, startsAt: string, end
 }
 
 export async function cancelBooking(bookingId: number): Promise<BookingResult> {
-  if (!(await allowed())) {
-    return { ok: false, message: 'This action is unauthorized.' };
+  const refused = await refusedFor(bookingId);
+
+  if (refused) {
+    return { ok: false, message: refused };
   }
 
   return done(await lending.cancel(bookingId), 'Booking cancelled.');

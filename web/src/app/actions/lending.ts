@@ -49,6 +49,12 @@ export async function approveLoan(bookingId: number, units: number | null): Prom
     return { ok: false, message: 'This action is unauthorized.' };
   }
 
+  const notTheirs = await lending.notYoursToDecide(bookingId, actor);
+
+  if (notTheirs) {
+    return { ok: false, message: notTheirs };
+  }
+
   const refusal = await lending.approve(bookingId, units);
 
   if (refusal) {
@@ -136,6 +142,12 @@ export async function cancelLoan(bookingId: number): Promise<LendingResult> {
 
   if (!actor) {
     return { ok: false, message: 'This action is unauthorized.' };
+  }
+
+  const notTheirs = await lending.notYoursToDecide(bookingId, actor);
+
+  if (notTheirs) {
+    return { ok: false, message: notTheirs };
   }
 
   return done(await lending.cancel(bookingId), 'Booking cancelled.');

@@ -3,6 +3,7 @@ import { db, id, toId } from '@/lib/db';
 import type { Actor } from '@/lib/auth/actor';
 import { logOnDocument } from '@/lib/activity';
 import { BOOKING_STATUS } from '@/lib/domain/lending';
+import { assignOnArrival } from '@/lib/domain/assign-on-arrival';
 import { announceNewRequest } from '@/lib/domain/new-request-notice';
 import { ORIGIN_INTERNAL, canViewUnclaimedQueue } from '@/lib/domain/scope';
 import { ActionError } from '@/lib/domain/status-actions';
@@ -16,8 +17,8 @@ import { formatNaive, now } from '@/lib/time';
  * citizen chose to file anyway.
  *
  * A held request is in no queue, count or report, holds no venue, and cannot be
- * claimed, assigned or denied. Staff either accept it (it joins the pool as if
- * just filed) or reject it (it is soft-deleted, so it never counts as Denied).
+ * claimed, assigned or denied. Staff either accept it (it goes to its usual
+ * handler as if just filed) or reject it (it is soft-deleted, so it never counts as Denied).
  */
 export const MAX_AT_ONCE = 100;
 
@@ -119,7 +120,7 @@ async function chosen(actor: Actor, ids: number[]) {
 
 const counted = (count: number): string => `${count} request${count === 1 ? '' : 's'}`;
 
-/** Let the chosen requests into the office's pool. */
+/** Let the chosen requests into the office's Pending queue. */
 export async function acceptIncoming(actor: Actor, ids: number[]): Promise<{ message: string }> {
   let done = 0;
 
@@ -142,10 +143,11 @@ export async function acceptIncoming(actor: Actor, ids: number[]): Promise<{ mes
       citizenName: row.citizen_name,
       departmentId: row.department_id === null ? null : toId(row.department_id),
       held: false,
+      assignee: await assignOnArrival(toId(row.id), row.document_type),
     });
   }
 
-  return { message: `${counted(done)} moved to the pool.` };
+  return { message: `${counted(done)} moved to Pending.` };
 }
 
 /** Remove the chosen requests without them ever counting in a report. */

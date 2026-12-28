@@ -1,4 +1,6 @@
 import { db } from '@/lib/db';
+import type { Actor } from '@/lib/auth/actor';
+import { bookingOwnerRefusal } from '@/lib/domain/booking-ownership';
 import { isEquipment } from '@/lib/domain/lending';
 import { formatNaive, isSameDay, now, startOfDay, toDateString } from '@/lib/time';
 
@@ -23,6 +25,8 @@ export type CalendarBooking = {
   trackingNumber: string | null;
   quantity: number | null;
   conflict: boolean;
+  /** Why this viewer may not decide it (a colleague's request), or null. */
+  ownerOnly: string | null;
 };
 
 export type CalendarData = {
@@ -35,7 +39,7 @@ export type CalendarData = {
 
 const local = (date: Date): string => formatNaive(date, 'Y-m-d\\TH:i');
 
-export async function calendar(): Promise<CalendarData> {
+export async function calendar(actor: Actor | null = null): Promise<CalendarData> {
   const rows = await db.bookings.findMany({
     where: { status: { not: 'cancelled' }, document: { is: { deleted_at: null, quarantined_at: null } }, ends_at: { gte: startOfDay(now()) } },
     orderBy: { starts_at: 'asc' },
@@ -46,7 +50,7 @@ export async function calendar(): Promise<CalendarData> {
       ends_at: true,
       status: true,
       resource: { select: { name: true, kind: true } },
-      document: { select: { tracking_number: true, citizen_name: true, quantity: true } },
+      document: { select: { tracking_number: true, citizen_name: true, quantity: true, assigned_to: true, assignee: { select: { name: true } } } },
     },
   });
 
@@ -79,6 +83,13 @@ export async function calendar(): Promise<CalendarData> {
     trackingNumber: row.document?.tracking_number ?? null,
     quantity: row.document?.quantity ?? null,
     conflict: conflicts.has(row.id),
+    ownerOnly: bookingOwnerRefusal(
+      row.document && {
+        assigned_to: row.document.assigned_to === null ? null : Number(row.document.assigned_to),
+        assigneeName: row.document.assignee?.name ?? null,
+      },
+      actor,
+    ),
   }));
 
   const byDate: CalendarData['byDate'] = {};

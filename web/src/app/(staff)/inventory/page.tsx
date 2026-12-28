@@ -27,7 +27,7 @@ export default async function InventoryPage() {
   }
 
   const at = now();
-  const [queues, inventory] = await Promise.all([desk(at), stock(at)]);
+  const [queues, inventory] = await Promise.all([desk(at, actor), stock(at)]);
   const itemIds = [...inventory.facilities, ...inventory.equipment].map((row) => row.id);
   const itemHistory = await history(itemIds);
 

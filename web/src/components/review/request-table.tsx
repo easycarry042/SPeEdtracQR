@@ -27,6 +27,14 @@ export function requestTypeIcon(type: string | null | undefined): string {
  *
  * Renders `.st-scroll > table.st-table` inside the caller's `.st-card`.
  */
+function assignmentOf(row: ReviewRow): string {
+  if (row.isMine) {
+    return 'Assigned to Me';
+  }
+
+  return row.assignedTo === null ? 'Unassigned' : `Assigned to ${row.assignedStaff ?? 'a colleague'}`;
+}
+
 export function RequestTable({
   rows,
   onOpen,
@@ -34,6 +42,7 @@ export function RequestTable({
   emptyTitle,
   emptyBody,
   showAssignee = true,
+  assignmentLabels = false,
   spansDepartments = false,
   showStatusPill = true,
   dateHeading = 'Date',
@@ -46,6 +55,8 @@ export function RequestTable({
   emptyTitle: string;
   emptyBody: string;
   showAssignee?: boolean;
+  /** Say whose it is to the viewer: Assigned to Me, Assigned to Ana Cruz, Unassigned. */
+  assignmentLabels?: boolean;
   spansDepartments?: boolean;
   showStatusPill?: boolean;
   dateHeading?: string;
@@ -170,7 +181,7 @@ export function RequestTable({
                   {row.submittedAt ?? row.dateShort ?? '—'}
                 </td>
                 <td data-label="Requested by">{row.citizenName || '—'}</td>
-                {showAssignee ? <td data-label="Handled by">{row.assignedStaff || '—'}</td> : null}
+                {showAssignee ? <td data-label="Handled by">{assignmentLabels ? assignmentOf(row) : row.assignedStaff || '—'}</td> : null}
                 <td className="st-cell-action whitespace-nowrap">
                   <div className="flex items-center gap-3 shrink-0">
                     {onClaim && !row.assignedTo ? (

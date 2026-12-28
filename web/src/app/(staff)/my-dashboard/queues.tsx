@@ -20,6 +20,9 @@ import { claimDocument } from '@/app/actions/document';
 
 const PER_PAGE = 10;
 
+/** How often the lists re-read, so a colleague's accept or a reassignment shows by itself. */
+const REFRESH_MS = 30_000;
+
 const TABS: ReadonlyArray<{ key: StaffQueue; label: string; emptyTitle: string; emptyBody: string }> = [
   {
     key: 'pending',
@@ -135,6 +138,27 @@ export function StaffQueues({
       setOpen(refreshed);
     }
   }, [rows, open]);
+
+  // Not while a request is open: its forms stay as the person left them.
+  const reading = open !== null;
+  useEffect(() => {
+    if (reading) {
+      return;
+    }
+
+    const refresh = (): void => {
+      if (document.visibilityState === 'visible') {
+        router.refresh();
+      }
+    };
+    const timer = setInterval(refresh, REFRESH_MS);
+    document.addEventListener('visibilitychange', refresh);
+
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [reading, router]);
 
   /** Put what is on screen in the address, so a refresh or Back keeps it. */
   function show(next: { view?: StaffView; mine?: boolean }): void {
@@ -290,6 +314,7 @@ export function StaffQueues({
             onOpen={setOpen}
             onClaim={handleClaim}
             showAssignee={!mine}
+            assignmentLabels
             actionLabel={view === 'pending' ? 'Review' : 'View details'}
             emptyTitle={hasFilter ? 'No requests match' : activeTab.emptyTitle}
             emptyBody={

@@ -8,13 +8,14 @@ import { addDays, now, startOfDay } from '@/lib/time';
  */
 const findMany = vi.fn();
 const currentActor = vi.fn();
+const notYoursToDecide = vi.fn();
 const approve = vi.fn();
 const reschedule = vi.fn();
 const cancel = vi.fn();
 
 vi.mock('@/lib/db', () => ({ db: { bookings: { findMany } }, toId: Number, id: BigInt }));
 vi.mock('@/lib/auth/actor', () => ({ currentActor }));
-vi.mock('@/lib/domain/lending-desk', () => ({ approve, reschedule, cancel }));
+vi.mock('@/lib/domain/lending-desk', () => ({ approve, notYoursToDecide, reschedule, cancel }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 
 const { calendar } = await import('@/lib/domain/booking-calendar');
@@ -80,6 +81,16 @@ describe('calendar', () => {
 
 describe('actions', () => {
   const can = (permission: string) => ({ can: (p: string) => p === permission });
+
+  beforeEach(() => notYoursToDecide.mockReset().mockResolvedValue(null));
+
+  it("refuses a colleague's booking before touching it", async () => {
+    currentActor.mockResolvedValue(can('manage bookings'));
+    notYoursToDecide.mockResolvedValue('Assigned to Ana Cruz.');
+
+    expect(await actions.approveBooking(5, 1)).toEqual({ ok: false, message: 'Assigned to Ana Cruz.' });
+    expect(approve).not.toHaveBeenCalled();
+  });
 
   it('refuses anyone without manage bookings', async () => {
     currentActor.mockResolvedValue(can('manage inventory'));
