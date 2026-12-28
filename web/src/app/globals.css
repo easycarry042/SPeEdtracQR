@@ -2238,14 +2238,30 @@ button.dm-thumb:hover { border-color: var(--green); }
 .st-name { font-size: var(--fs-body); font-weight: 600; color: var(--ink); }
 .st-sub { margin-top: 2px; font-size: var(--fs-caption); color: var(--ink-soft); }
 
+/* The button that opens a row (Review, View details, Open, View logs): an
+   outlined box that fills green under the mouse. Its icon uses currentColor,
+   so it turns white together with the text. */
 .st-action {
     display: inline-flex; align-items: center; gap: 8px;
+    padding: 5px 11px;
+    border: 1px solid var(--hairline-strong); border-radius: 8px;
+    background: #fff; color: var(--ink);
     font-size: var(--fs-body); font-weight: 600; white-space: nowrap;
-    color: var(--green);
-    transition: color .15s;
+    cursor: pointer;
+    transition: background-color .2s ease, border-color .2s ease, color .2s ease;
 }
-.st-action:hover { color: var(--green-deep); }
-.st-action img { height: 24px; width: 19px; max-width: none; }
+.st-action svg { flex-shrink: 0; height: 24px; width: 19px; }
+/* Only where there is a real pointer: a tap would leave the button stuck green. */
+@media (hover: hover) {
+    .st-action:hover { background: var(--green); border-color: var(--green); color: #fff; }
+}
+/* In a table the box grows outward from its text, so columns keep the widths
+   they had before it was outlined. Phones stack the cells and need no pull. */
+@media (min-width: 640px) {
+    .st-table .st-action { margin-right: -12px; }
+    .st-table .st-action:first-child { margin-left: -12px; }
+}
+.st-action:active { background: var(--green-deep); border-color: var(--green-deep); color: #fff; }
 
 .st-pager {
     display: flex; flex-shrink: 0; align-items: center; justify-content: flex-end; gap: 6px;

@@ -1,5 +1,6 @@
 'use client';
 
+import { EyeIcon } from '@/components/eye-icon';
 import type { ReviewRow } from '@/lib/domain/request-review';
 
 export function requestTypeIcon(type: string | null | undefined): string {
@@ -190,7 +191,7 @@ export function RequestTable({
                       onClick={() => onOpen(row)}
                       className="st-action shrink-0"
                     >
-                      <img src="/images/staff/icon-eye.svg" alt="" className="shrink-0" />
+                      <EyeIcon />
                       <span>{actionLabel}</span>
                     </button>
                   </div>

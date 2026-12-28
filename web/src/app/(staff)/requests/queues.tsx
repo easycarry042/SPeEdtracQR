@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import type { Inbox, InboxRow } from '@/lib/domain/internal-inbox';
+import { EyeIcon } from '@/components/eye-icon';
 import { Pager } from '@/components/review/pager';
 import {
   EMPTY_STAFF_FILTER,
@@ -304,7 +305,7 @@ function InternalRow({ row, href }: { row: InboxRow; href: string }) {
       </td>
       <td className="st-cell-action">
         <Link href={href} scroll={false} className="st-action">
-          <img src="/images/staff/icon-eye.svg" alt="" />
+          <EyeIcon />
           Open
         </Link>
       </td>
