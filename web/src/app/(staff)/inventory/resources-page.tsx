@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { Desk, EquipmentRow, FacilityRow, LoanRow, Tiles } from '@/lib/domain/inventory-desk';
 import { routes } from '@/lib/routes';
-import { StaffStatTile } from '@/components/staff-stat-tile';
 import { useConfirm, type ConfirmOptions } from '@/components/confirm-dialog';
 import { CalendarPickerField } from '@/components/calendar-picker-field';
 import {
@@ -19,16 +18,6 @@ import {
   updateStock,
 } from '@/app/actions/lending';
 import { removeResource, toggleResourceActive } from '@/app/actions/admin';
-
-type DeskTab = 'overdue' | 'approve' | 'pickup' | 'on_loan' | 'returned';
-
-const DESK_TABS: ReadonlyArray< readonly [DeskTab, string]> = [
-  ['overdue', 'Overdue'],
-  ['approve', 'To approve'],
-  ['pickup', 'For pickup'],
-  ['on_loan', 'On loan'],
-  ['returned', 'Returned'],
-] as const;
 
 function preventNonWholeNumber(event: React.KeyboardEvent<HTMLInputElement>): void {
   if (['.', ',', 'e', 'E', '-', '+'].includes(event.key)) {
@@ -55,83 +44,18 @@ export function ResourcesPage({
   canManageBookings?: boolean;
   asOf: string;
 }) {
-  const initialTab: DeskTab =
-    desk.overdue.length > 0
-      ? 'overdue'
-      : desk.approve.length > 0
-        ? 'approve'
-        : desk.pickup.length > 0
-          ? 'pickup'
-          : desk.onLoan.length > 0
-            ? 'on_loan'
-            : 'approve';
-
-  const [tab, setTab] = useState<DeskTab>(initialTab);
   const [query, setQuery] = useState('');
   const [notice, setNotice] = useState<{ ok: boolean; message: string } | null>(null);
 
-  useEffect(() => {
-    try {
-      const kept = sessionStorage.getItem('inv-desk-tab') as DeskTab | null;
-      if (kept && DESK_TABS.some(([k]) => k === kept)) {
-        setTab(kept);
-      }
-    } catch {
-      // Ignore storage access issues
-    }
-  }, []);
-
-  const selectTab = (next: DeskTab): void => {
-    setTab(next);
-    try {
-      sessionStorage.setItem('inv-desk-tab', next);
-    } catch {
-      // Ignore storage access issues
-    }
-  };
-
-  const countFor = (key: DeskTab): number => {
-    switch (key) {
-      case 'overdue':
-        return desk.overdue.length;
-      case 'approve':
-        return desk.approve.length;
-      case 'pickup':
-        return desk.pickup.length;
-      case 'on_loan':
-        return desk.onLoan.length;
-      case 'returned':
-        return desk.returned.length;
-    }
-  };
-
-  const rowsFor = (key: DeskTab): LoanRow[] => {
-    const raw =
-      key === 'overdue'
-        ? desk.overdue
-        : key === 'approve'
-          ? desk.approve
-          : key === 'pickup'
-            ? desk.pickup
-            : key === 'on_loan'
-              ? desk.onLoan
-              : desk.returned;
-
-    const q = query.trim().toLowerCase();
-    if (!q) {
-      return raw;
-    }
-
-    return raw.filter((loan) => {
-      const hay = [loan.borrower, loan.item, loan.tracking, loan.handler]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase();
-      return hay.includes(q);
-    });
-  };
-
-  const activeRows = rowsFor(tab);
+  // One list of everything out or about to go out: late first, then borrowed, then
+  // approved pickups still waiting to be handed over (only this page hands over).
+  const needle = query.trim().toLowerCase();
+  const rows = [...desk.overdue, ...desk.onLoan, ...desk.pickup].filter(
+    (loan) =>
+      needle === '' ||
+      [loan.borrower, loan.item, loan.tracking, loan.handler].filter(Boolean).join(' ').toLowerCase().includes(needle),
+  );
+  const borrowedCount = desk.overdue.length + desk.onLoan.length;
 
   return (
     <div className="page-shell page-shell-loose">
@@ -180,287 +104,152 @@ export function ResourcesPage({
       </div>
 
       {/* The numbers someone at the counter is actually asked for. */}
-      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
-        <StaffStatTile
+      <dl className="grid grid-cols-2 gap-4 rounded-2xl bg-green-deep px-6 py-4 text-white xl:grid-cols-4">
+        <Stat
           label="Available to lend"
           value={tiles.unitsAvailable.toLocaleString('en-US')}
-          tone="deep"
-          icon="check"
           note={
             tiles.unitsReserved > 0
               ? `${tiles.unitsReserved.toLocaleString('en-US')} more promised to pickups`
               : null
           }
         />
-        <StaffStatTile
-          label="Out on loan"
+        <Stat
+          label="Borrowed"
           value={tiles.unitsOnLoan.toLocaleString('en-US')}
-          tone={tiles.overdue > 0 ? 'amber' : 'mid'}
-          icon="clock"
-          note={
-            tiles.overdue > 0
-              ? `${tiles.overdue} ${tiles.overdue === 1 ? 'loan' : 'loans'} overdue`
-              : null
-          }
+          note={tiles.overdue > 0 ? `${tiles.overdue} ${tiles.overdue === 1 ? 'loan' : 'loans'} overdue` : null}
         />
-        <StaffStatTile
+        <Stat
           label="To approve"
           value={tiles.toApprove.toLocaleString('en-US')}
-          tone="bright"
-          icon="hourglass"
           note={
             tiles.pickupsToday > 0
               ? `${tiles.pickupsToday} pickup${tiles.pickupsToday === 1 ? '' : 's'} today`
               : null
           }
         />
-        <StaffStatTile
-          label="Facilities free now"
-          value={`${tiles.facilitiesFree} of ${tiles.facilitiesTotal}`}
-          tone="brightest"
-          icon="none"
-        />
-      </div>
+        <Stat label="Facilities free now" value={`${tiles.facilitiesFree} of ${tiles.facilitiesTotal}`} />
+      </dl>
 
-      {/* ── Lending desk ────────────────────────────────────────────────── */}
-      <section>
-        <h2 className="st-section-title">Lending desk</h2>
-        <p className="mt-1 text-[13px] text-ink-soft">
-          Approve a borrowing with the number you are lending, hand it over, and mark it returned
-          when it comes back. Nothing goes back into stock until someone records the return — a late
-          borrower shows up under Overdue.
-        </p>
+      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        {/* ── Lending desk ──────────────────────────────────────────────── */}
+        <section className="min-w-0">
+          <h2 className="st-section-title">Lending desk</h2>
+          <p className="mt-1 text-[13px] text-ink-soft">
+            Hand items over, then record the return when they come back. Nothing goes back into stock
+            until someone records the return.
+          </p>
 
-        <div className="inv-desk-bar mt-3">
-          <div className="inv-desk-tabs">
-            <div className="st-tabs" role="tablist" aria-label="Lending queues">
-              {DESK_TABS.map(([key, label]) => {
-                const count = countFor(key);
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    role="tab"
-                    aria-selected={tab === key}
-                    className={tab === key ? 'on' : ''}
-                    onClick={() => selectTab(key)}
-                  >
-                    {label}
-                    <span
-                      className={`st-tab-count${
-                        key === 'overdue' && count > 0 ? ' inv-tab-alert' : ''
-                      }`}
-                    >
-                      {count}
-                    </span>
-                  </button>
-                );
-              })}
+          <div className="panel mt-3">
+            <div className="flex flex-wrap items-center gap-3 border-b border-hairline px-4 py-3">
+              <p className="rounded-full bg-green-deep px-4 py-1.5 text-sm font-bold text-white">
+                Borrowed · {borrowedCount}
+              </p>
+              <label htmlFor="lendingSearch" className="sr-only">
+                Search the lending desk
+              </label>
+              <div className="st-search ml-auto min-w-[14rem] flex-1">
+                <svg fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7" />
+                  <path strokeLinecap="round" d="m20 20-3.5-3.5" />
+                </svg>
+                <input
+                  id="lendingSearch"
+                  type="search"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="Search borrower, item or tracking number"
+                />
+              </div>
             </div>
-          </div>
 
-          <label htmlFor="lendingSearch" className="sr-only">
-            Search the lending desk
-          </label>
-          <div className="st-search">
-            <svg
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              viewBox="0 0 24 24"
-              aria-hidden="true"
-            >
-              <circle cx="11" cy="11" r="7" />
-              <path strokeLinecap="round" d="m20 20-3.5-3.5" />
-            </svg>
-            <input
-              id="lendingSearch"
-              type="search"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search borrower, item or tracking number"
-            />
-          </div>
-        </div>
-
-        <div className="panel mt-3">
-          <div className="table-wrap relative">
-            <table className="reg">
-              <thead>
-                {tab === 'overdue' ? (
-                  <tr>
-                    <th>Borrower</th>
-                    <th>Item</th>
-                    <th>Still out</th>
-                    <th>Was due</th>
-                    <th>Reminded</th>
-                    <th />
-                  </tr>
-                ) : tab === 'approve' ? (
-                  <tr>
-                    <th>Borrower</th>
-                    <th>Item</th>
-                    <th>Dates</th>
-                    <th>Asked for</th>
-                    <th>Lend</th>
-                    <th />
-                  </tr>
-                ) : tab === 'pickup' ? (
-                  <tr>
-                    <th>Borrower</th>
-                    <th>Item</th>
-                    <th>Lending</th>
-                    <th>Pickup</th>
-                    <th>Return by</th>
-                    <th />
-                  </tr>
-                ) : tab === 'on_loan' ? (
-                  <tr>
-                    <th>Borrower</th>
-                    <th>Item</th>
-                    <th>Still out</th>
-                    <th>Handed over</th>
-                    <th>Due back</th>
-                    <th />
-                  </tr>
-                ) : (
-                  <tr>
-                    <th>Borrower</th>
-                    <th>Item</th>
-                    <th>Lent</th>
-                    <th>Came back</th>
-                    <th>Closed</th>
-                    <th />
-                  </tr>
-                )}
-              </thead>
-
-              {activeRows.length === 0 ? (
-                <tbody>
-                  <tr>
-                    <td colSpan={6} className="inv-empty">
-                      {tab === 'overdue'
-                        ? 'Nothing overdue. Every loan past its return date has been brought back.'
-                        : tab === 'approve'
-                          ? 'No borrowing or reservation requests are waiting.'
-                          : tab === 'pickup'
-                            ? 'No approved borrowings are waiting to be picked up.'
-                            : tab === 'on_loan'
-                              ? 'Nothing is out on loan right now.'
-                              : 'No loans were closed in the last 30 days.'}
-                    </td>
-                  </tr>
-                </tbody>
-              ) : (
-                activeRows.map((loan) => (
+            {rows.length === 0 ? (
+              <p className="inv-empty px-4 py-10 text-center">
+                {needle === '' ? 'Nothing is borrowed or waiting for pickup right now.' : 'No borrowing matches.'}
+              </p>
+            ) : (
+              <ul>
+                {rows.map((loan) => (
                   <LoanRowBody key={loan.bookingId} loan={loan} onNotice={setNotice} />
-                ))
-              )}
-            </table>
+                ))}
+              </ul>
+            )}
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* ── Equipment ───────────────────────────────────────────────────── */}
-      <section>
-        <h2 className="st-section-title">Equipment</h2>
-        <p className="mt-1 text-[13px] text-ink-soft">
-          Counted stock. <strong>Available</strong> is what you can still promise: owned, less out
-          of service, less what is out on loan, less what is promised to approved pickups. Approving
-          checks the request&apos;s own dates.
-        </p>
+        <div className="flex min-w-0 flex-col gap-6">
+          {/* ── Equipment ─────────────────────────────────────────────── */}
+          <section>
+            <h2 className="st-section-title">Equipment</h2>
+            <p className="mt-1 text-[13px] text-ink-soft">
+              <strong>Available</strong> is what you can still promise: owned, less out of service,
+              less what is borrowed, less what is promised to approved pickups.
+            </p>
 
-        <div className="panel mt-3">
-          <div className="table-wrap">
-            <table className="reg">
-              <thead>
-                <tr>
-                  <th>Item</th>
-                  <th>Owned</th>
-                  <th>Out of service</th>
-                  <th>On loan</th>
-                  <th>Promised</th>
-                  <th>Available</th>
-                  <th />
-                </tr>
-              </thead>
-
+            <div className="panel mt-3">
               {equipment.length === 0 ? (
-                <tbody>
-                  <tr>
-                    <td colSpan={7} className="inv-empty">
-                      No equipment yet. Add it under Admin → Resources.
-                    </td>
-                  </tr>
-                </tbody>
+                <p className="inv-empty px-4 py-8 text-center">No equipment yet. Add it under Admin → Resources.</p>
               ) : (
-                equipment.map((item) => (
-                  <EquipmentRowView
-                    key={item.id}
-                    item={item}
-                    history={history[item.id] ?? []}
-                    canEditCatalog={canEditCatalog}
-                    onNotice={setNotice}
-                  />
-                ))
+                <ul>
+                  {equipment.map((item) => (
+                    <EquipmentRowView
+                      key={item.id}
+                      item={item}
+                      history={history[item.id] ?? []}
+                      canEditCatalog={canEditCatalog}
+                      onNotice={setNotice}
+                    />
+                  ))}
+                </ul>
               )}
-            </table>
-          </div>
-        </div>
-      </section>
+            </div>
+          </section>
 
-      {/* ── Facilities ──────────────────────────────────────────────────── */}
-      <section>
-        <h2 className="st-section-title">Facilities</h2>
-        <p className="mt-1 text-[13px] text-ink-soft">
-          One of each — a venue is either free or held by an approved reservation. Mark it done when
-          people leave early, and it is free again straight away.
-        </p>
+          {/* ── Facilities ────────────────────────────────────────────── */}
+          <section>
+            <h2 className="st-section-title">Facilities</h2>
+            <p className="mt-1 text-[13px] text-ink-soft">
+              A venue is either free or held by an approved reservation. Mark it done when people leave
+              early, and it is free again straight away.
+            </p>
 
-        <div className="panel mt-3">
-          <div className="table-wrap">
-            <table className="reg">
-              <thead>
-                <tr>
-                  <th>Facility</th>
-                  <th>Holds</th>
-                  <th>Right now</th>
-                  <th>Next reserved</th>
-                  <th />
-                </tr>
-              </thead>
-
+            <div className="panel mt-3">
               {facilities.length === 0 ? (
-                <tbody>
-                  <tr>
-                    <td colSpan={5} className="inv-empty">
-                      No facilities yet. Add one under Admin → Resources.
-                    </td>
-                  </tr>
-                </tbody>
+                <p className="inv-empty px-4 py-8 text-center">No facilities yet. Add one under Admin → Resources.</p>
               ) : (
-                facilities.map((facility) => (
-                  <FacilityRowView
-                    key={facility.id}
-                    facility={facility}
-                    history={history[facility.id] ?? []}
-                    canEditCatalog={canEditCatalog}
-                    onNotice={setNotice}
-                  />
-                ))
+                <ul>
+                  {facilities.map((facility) => (
+                    <FacilityRowView
+                      key={facility.id}
+                      facility={facility}
+                      history={history[facility.id] ?? []}
+                      canEditCatalog={canEditCatalog}
+                      onNotice={setNotice}
+                    />
+                  ))}
+                </ul>
               )}
-            </table>
-          </div>
+            </div>
+          </section>
         </div>
-      </section>
+      </div>
+    </div>
+  );
+}
+
+function Stat({ label, value, note }: { label: string; value: string; note?: string | null }) {
+  return (
+    <div>
+      <dt className="text-[13px] text-white/80">{label}</dt>
+      <dd className="font-display text-3xl font-extrabold leading-tight">{value}</dd>
+      {note ? <dd className="text-[12px] text-white/80">{note}</dd> : null}
     </div>
   );
 }
 
 /**
  * Port of `inventory/partials/loan-row.blade.php`.
- * One `<tbody>` per borrowing row so its expandable return/extension rows stay
- * grouped in the table.
+ * One list item per borrowing, with its return and extension forms under it.
  */
 function LoanRowBody({
   loan,
@@ -474,7 +263,6 @@ function LoanRowBody({
   const [open, setOpen] = useState(false);
   const [extending, setExtending] = useState(false);
 
-  const [qty, setQty] = useState<number>(Math.max(1, loan.requested || 1));
   const [back, setBack] = useState<number>(loan.outstanding);
   const [damaged, setDamaged] = useState<number>(0);
   const [lost, setLost] = useState<number>(0);
@@ -504,11 +292,9 @@ function LoanRowBody({
   };
 
   const state = loan.state;
-  const free = loan.free ?? 0;
-  const owned = loan.serviceable ?? 0;
   const out = loan.outstanding;
+  const borrowed = state === 'overdue' || state === 'on_loan';
 
-  const canApproveQty = Number.isInteger(qty) && qty >= 1 && qty <= free;
   const canSaveReturn =
     [back, damaged, lost].every(Number.isInteger) &&
     back + lost >= 1 &&
@@ -516,373 +302,142 @@ function LoanRowBody({
     damaged <= back &&
     damaged >= 0;
 
+  const amount = borrowed ? out : loan.units;
+
   return (
-    <tbody>
-      <tr>
-        <td>
-          <p className="nm text-ink">{loan.borrower}</p>
+    <li className="border-b border-hairline last:border-b-0">
+      <div className="flex flex-wrap items-center gap-4 px-4 py-3">
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-green-wash text-green" aria-hidden="true">
+          <svg className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M5 21V4h11l-2 4 2 4H5" />
+          </svg>
+        </span>
+
+        <div className="min-w-0 flex-1 basis-56">
+          <p className="nm font-semibold text-ink">{loan.borrower}</p>
+          <p className="text-[12px] text-ink-soft">
+            {loan.item} × {amount.toLocaleString('en-US')}
+            {borrowed && out !== loan.units ? ` of ${loan.units.toLocaleString('en-US')}` : ''}
+            {borrowed && loan.releasedOn ? ` · borrowed since ${loan.releasedOn}` : ''}
+            {borrowed && loan.releasedBy ? ` by ${loan.releasedBy}` : ''}
+          </p>
           <p className="text-[12px] text-ink-soft">
             {loan.tracking ? (
-              <Link
-                href={routes.trackShow(loan.tracking)}
-                className="mono text-green hover:underline"
-              >
+              <Link href={routes.trackShow(loan.tracking)} className="mono text-green hover:underline">
                 {loan.tracking}
               </Link>
             ) : null}
-            {(state === 'overdue' || state === 'on_loan') && loan.contact
-              ? ` · ${loan.contact}`
-              : ''}
+            {borrowed && loan.contact ? ` · ${loan.contact}` : ''}
           </p>
-          {state === 'pending' ? (
-            <p className="text-[12px] text-ink-soft">
-              {loan.handler ? `Handled by ${loan.handler}` : 'Not assigned yet'}
-            </p>
-          ) : null}
-        </td>
+        </div>
 
-        <td className="text-ink">{loan.item}</td>
-
-        {state === 'overdue' ? (
-          <>
-            <td className="font-semibold text-ink">
-              {loan.outstanding.toLocaleString('en-US')}
-              {loan.outstanding !== loan.units ? (
-                <span className="text-[12px] font-normal text-ink-soft">
-                  {' '}
-                  of {loan.units.toLocaleString('en-US')}
-                </span>
-              ) : null}
-            </td>
-            <td>
-              <p className="text-ink">{loan.dueOn}</p>
+        <div className="w-36">
+          <p className="text-[12px] text-ink-soft">
+            {state === 'overdue' ? 'Was due' : borrowed ? 'Due back' : 'Pickup'}
+          </p>
+          <p className="font-bold text-ink">{borrowed ? loan.dueOn : loan.pickupOn}</p>
+          {state === 'overdue' ? (
+            <>
               <span className="pill p-red mt-1">
                 {loan.daysOverdue} {loan.daysOverdue === 1 ? 'day' : 'days'} overdue
               </span>
-            </td>
-            <td className="muted">{loan.remindedOn ?? 'Not yet'}</td>
-            <td>
-              <div className="flex flex-wrap justify-end gap-2">
-                <button
-                  type="button"
-                  className="cr-btn cr-btn-sm"
-                  disabled={pending}
-                  title={loan.email ? `Email ${loan.email}` : 'No email on file'}
-                  onClick={() =>
-                    void run(() => remindBorrower(loan.bookingId), {
-                      title: 'Send the borrower a reminder?',
-                      confirmLabel: 'Send reminder',
-                    })
-                  }
-                >
-                  Send reminder
-                </button>
-                <button
-                  type="button"
-                  className="cr-btn cr-btn-sm"
-                  aria-expanded={extending}
-                  onClick={() => {
-                    setExtending(!extending);
-                    setOpen(false);
-                  }}
-                >
-                  Change return date
-                </button>
-                <button
-                  type="button"
-                  className="cr-btn cr-btn-sm cr-btn-primary"
-                  aria-expanded={open}
-                  onClick={() => {
-                    setOpen(!open);
-                    setExtending(false);
-                  }}
-                >
-                  Record return
-                </button>
-              </div>
-            </td>
-          </>
-        ) : state === 'pending' ? (
-          <>
-            <td className="muted">{loan.window}</td>
-            <td className="muted">
-              {loan.isEquipment ? loan.requested.toLocaleString('en-US') : '—'}
-            </td>
-            {loan.ownerOnly ? (
-              <td colSpan={2}>
-                <p className="text-right text-[12px] text-ink-soft">{loan.ownerOnly}</p>
-              </td>
-            ) : loan.notReady ? (
-              <td colSpan={2}>
-                <div className="flex flex-wrap items-center justify-end gap-2">
-                  <span className="text-right text-[12px] text-ink-soft">{loan.notReady}</span>
-                  <button
-                    type="button"
-                    className="cr-btn cr-btn-sm cr-btn-danger"
-                    disabled={pending}
-                    onClick={() =>
-                      void run(() => cancelLoan(loan.bookingId), {
-                        title: 'Decline this request?',
-                        message: 'The borrower is emailed.',
-                        confirmLabel: 'Decline',
-                        tone: 'danger',
-                      })
-                    }
-                  >
-                    Decline
-                  </button>
-                </div>
-              </td>
-            ) : loan.isEquipment ? (
-              <td colSpan={2}>
-                <div className="flex flex-wrap items-center justify-end gap-2">
-                  <label className="sr-only" htmlFor={`lend-${loan.bookingId}`}>
-                    How many {loan.item} to lend
-                  </label>
-                  <input
-                    id={`lend-${loan.bookingId}`}
-                    type="number"
-                    min={1}
-                    step={1}
-                    required
-                    inputMode="numeric"
-                    onKeyDown={preventNonWholeNumber}
-                    value={Number.isNaN(qty) ? '' : qty}
-                    onChange={(event) => setQty(Number.parseInt(event.target.value, 10))}
-                    className="st-filter-field inv-num"
-                  />
-                  <button
-                    type="button"
-                    className="cr-btn cr-btn-sm cr-btn-primary"
-                    disabled={pending || !canApproveQty}
-                    onClick={() =>
-                      void run(() => approveLoan(loan.bookingId, qty), {
-                        title: `Approve ${qty} for ${loan.borrower ?? 'this borrower'}?`,
-                        message: 'The items are set aside for them and the borrower is told.',
-                        confirmLabel: 'Approve',
-                      })
-                    }
-                  >
-                    Approve
-                  </button>
-                  <button
-                    type="button"
-                    className="cr-btn cr-btn-sm cr-btn-danger"
-                    disabled={pending}
-                    onClick={() =>
-                      void run(() => cancelLoan(loan.bookingId), {
-                        title: 'Decline this request?',
-                        message: 'The borrower is emailed.',
-                        confirmLabel: 'Decline',
-                        tone: 'danger',
-                      })
-                    }
-                  >
-                    Decline
-                  </button>
-                </div>
-                <p
-                  className={`mt-1 text-right text-[12px] ${
-                    qty > free ? 'font-semibold text-status-red' : 'text-ink-soft'
-                  }`}
-                  role="status"
-                >
-                  {owned === 0
-                    ? 'No count set for this item yet — set how many the office owns below.'
-                    : qty > free
-                      ? `Not enough — only ${free} free for these dates. Lend fewer or reschedule.`
-                      : `${free} free for these dates · ${Math.max(
-                          0,
-                          free - (Number.isInteger(qty) ? qty : 0),
-                        )} left after this`}
-                </p>
-              </td>
-            ) : (
-              <td colSpan={2}>
-                <div className="flex flex-wrap items-center justify-end gap-2">
-                  {loan.clash ? (
-                    <span className="pill p-red">Overlaps an approved reservation</span>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="cr-btn cr-btn-sm cr-btn-primary"
-                    disabled={pending || loan.clash}
-                    onClick={() =>
-                      void run(() => approveLoan(loan.bookingId, null), {
-                        title: 'Approve this reservation?',
-                        message: 'The slot is held for them and the borrower is told.',
-                        confirmLabel: 'Approve',
-                      })
-                    }
-                  >
-                    Approve
-                  </button>
-                  <button
-                    type="button"
-                    className="cr-btn cr-btn-sm cr-btn-danger"
-                    disabled={pending}
-                    onClick={() =>
-                      void run(() => cancelLoan(loan.bookingId), {
-                        title: 'Decline this request?',
-                        message: 'The borrower is emailed.',
-                        confirmLabel: 'Decline',
-                        tone: 'danger',
-                      })
-                    }
-                  >
-                    Decline
-                  </button>
-                </div>
-              </td>
-            )}
-          </>
-        ) : state === 'reserved' || state === 'missed' ? (
-          <>
-            <td className="font-semibold text-ink">{loan.units.toLocaleString('en-US')}</td>
-            <td>
-              <p className="text-ink">{loan.pickupOn}</p>
+              <p className="text-[12px] text-ink-soft">Reminded: {loan.remindedOn ?? 'Not yet'}</p>
+            </>
+          ) : borrowed ? (
+            loan.dueToday ? <span className="pill p-amber mt-1">Due today</span> : null
+          ) : (
+            <>
               {state === 'missed' ? (
                 <span className="pill p-amber mt-1">Not picked up</span>
               ) : loan.pickupToday ? (
                 <span className="pill p-green mt-1">Today</span>
               ) : null}
-            </td>
-            <td className="muted">{loan.dueOn}</td>
-            <td>
-              <div className="flex flex-wrap justify-end gap-2">
+              <p className="text-[12px] text-ink-soft">Return by {loan.dueOn}</p>
+            </>
+          )}
+        </div>
+
+        <div className="ml-auto flex flex-wrap justify-end gap-2">
+          {state === 'overdue' ? (
+            <button
+              type="button"
+              className="cr-btn cr-btn-sm"
+              disabled={pending}
+              title={loan.email ? `Email ${loan.email}` : 'No email on file'}
+              onClick={() =>
+                void run(() => remindBorrower(loan.bookingId), {
+                  title: 'Send the borrower a reminder?',
+                  confirmLabel: 'Send reminder',
+                })
+              }
+            >
+              Send reminder
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="cr-btn cr-btn-sm"
+            aria-expanded={extending}
+            onClick={() => {
+              setExtending(!extending);
+              setOpen(false);
+            }}
+          >
+            Change return date
+          </button>
+          {borrowed ? (
+            <button
+              type="button"
+              className="cr-btn cr-btn-sm cr-btn-primary"
+              aria-expanded={open}
+              onClick={() => {
+                setOpen(!open);
+                setExtending(false);
+              }}
+            >
+              Record return
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="cr-btn cr-btn-sm cr-btn-primary"
+                disabled={pending}
+                onClick={() =>
+                  void run(() => releaseLoan(loan.bookingId), {
+                    title: 'Hand over the items?',
+                    message: 'This records that the borrower has them now.',
+                    confirmLabel: 'Hand over',
+                  })
+                }
+              >
+                Hand over
+              </button>
+              {loan.ownerOnly ? null : (
                 <button
                   type="button"
-                  className="cr-btn cr-btn-sm"
-                  aria-expanded={extending}
-                  onClick={() => {
-                    setExtending(!extending);
-                    setOpen(false);
-                  }}
-                >
-                  Change return date
-                </button>
-                <button
-                  type="button"
-                  className="cr-btn cr-btn-sm cr-btn-primary"
+                  className="cr-btn cr-btn-sm cr-btn-danger"
                   disabled={pending}
                   onClick={() =>
-                    void run(() => releaseLoan(loan.bookingId), {
-                      title: 'Hand over the items?',
-                      message: 'This records that the borrower has them now.',
-                      confirmLabel: 'Hand over',
+                    void run(() => cancelLoan(loan.bookingId), {
+                      title: 'Cancel this borrowing?',
+                      message: 'The items are freed for others.',
+                      confirmLabel: 'Cancel borrowing',
+                      cancelLabel: 'Keep it',
+                      tone: 'danger',
                     })
                   }
                 >
-                  Hand over
+                  Cancel
                 </button>
-                {loan.ownerOnly ? null : (
-                  <button
-                    type="button"
-                    className="cr-btn cr-btn-sm cr-btn-danger"
-                    disabled={pending}
-                    onClick={() =>
-                      void run(() => cancelLoan(loan.bookingId), {
-                        title: 'Cancel this borrowing?',
-                        message: 'The items are freed for others.',
-                        confirmLabel: 'Cancel borrowing',
-                        cancelLabel: 'Keep it',
-                        tone: 'danger',
-                      })
-                    }
-                  >
-                    Cancel
-                  </button>
-                )}
-              </div>
-            </td>
-          </>
-        ) : state === 'on_loan' ? (
-          <>
-            <td className="font-semibold text-ink">
-              {loan.outstanding.toLocaleString('en-US')}
-              {loan.outstanding !== loan.units ? (
-                <span className="text-[12px] font-normal text-ink-soft">
-                  {' '}
-                  of {loan.units.toLocaleString('en-US')}
-                </span>
-              ) : null}
-            </td>
-            <td className="muted">
-              {loan.releasedOn}
-              {loan.releasedBy ? (
-                <>
-                  <br />
-                  <span className="text-[12px]">by {loan.releasedBy}</span>
-                </>
-              ) : null}
-            </td>
-            <td>
-              <p className="text-ink">{loan.dueOn}</p>
-              {loan.dueToday ? <span className="pill p-amber mt-1">Due today</span> : null}
-            </td>
-            <td>
-              <div className="flex flex-wrap justify-end gap-2">
-                <button
-                  type="button"
-                  className="cr-btn cr-btn-sm"
-                  aria-expanded={extending}
-                  onClick={() => {
-                    setExtending(!extending);
-                    setOpen(false);
-                  }}
-                >
-                  Change return date
-                </button>
-                <button
-                  type="button"
-                  className="cr-btn cr-btn-sm cr-btn-primary"
-                  aria-expanded={open}
-                  onClick={() => {
-                    setOpen(!open);
-                    setExtending(false);
-                  }}
-                >
-                  Record return
-                </button>
-              </div>
-            </td>
-          </>
-        ) : (
-          <>
-            <td className="muted">{loan.units.toLocaleString('en-US')}</td>
-            <td>
-              <div className="flex flex-wrap gap-1">
-                {loan.returned - loan.damaged > 0 ? (
-                  <span className="pill p-green">
-                    {(loan.returned - loan.damaged).toLocaleString('en-US')} good
-                  </span>
-                ) : null}
-                {loan.damaged > 0 ? (
-                  <span className="pill p-amber">{loan.damaged.toLocaleString('en-US')} damaged</span>
-                ) : null}
-                {loan.lost > 0 ? (
-                  <span className="pill p-red">{loan.lost.toLocaleString('en-US')} missing</span>
-                ) : null}
-              </div>
-              {loan.notes ? <p className="mt-1 text-[12px] text-ink-soft">{loan.notes}</p> : null}
-            </td>
-            <td className="muted">
-              {loan.returnedOn}
-              {loan.returnedBy ? (
-                <>
-                  <br />
-                  <span className="text-[12px]">by {loan.returnedBy}</span>
-                </>
-              ) : null}
-            </td>
-            <td />
-          </>
-        )}
-      </tr>
+              )}
+            </>
+          )}
+        </div>
+      </div>
 
       {(state === 'overdue' || state === 'on_loan') && open ? (
-        <tr>
-          <td colSpan={6} className="inv-edit">
+        <div className="inv-edit px-4 py-3">
             <div className="flex flex-wrap items-end gap-3">
               <label className="block">
                 <span className="inv-field-label">Came back</span>
@@ -969,22 +524,20 @@ function LoanRowBody({
                 role="status"
               >
                 {back + lost > out
-                  ? `Only ${out} are out on this loan.`
+                  ? `Only ${out} are borrowed on this loan.`
                   : damaged > back
                     ? 'Damaged ones are part of what came back.'
                     : out - back - lost > 0
-                      ? `${out - back - lost} will stay on loan until they come back.`
+                      ? `${out - back - lost} will stay borrowed until they come back.`
                       : 'This closes the loan. Damaged ones go out of service; missing ones come off the count.'}
               </p>
             </div>
-          </td>
-        </tr>
+          </div>
       ) : null}
 
       {(state === 'overdue' || state === 'on_loan' || state === 'reserved' || state === 'missed') &&
       extending ? (
-        <tr>
-          <td colSpan={6} className="inv-edit">
+        <div className="inv-edit px-4 py-3">
             <div className="flex flex-wrap items-end gap-3">
               <div className="block min-w-[220px]">
                 <label htmlFor={`extend-${loan.bookingId}`} className="inv-field-label">
@@ -1020,10 +573,9 @@ function LoanRowBody({
                 {loan.email ? ', and the borrower is emailed the new date' : ''}.
               </p>
             </div>
-          </td>
-        </tr>
+          </div>
       ) : null}
-    </tbody>
+    </li>
   );
 }
 
@@ -1050,70 +602,57 @@ function EquipmentRowView({
   const pct =
     item.pct ?? (serviceable > 0 ? Math.min(100, Math.round((item.available / serviceable) * 100)) : 0);
 
+  const held = [
+    item.onLoan ? `${item.onLoan.toLocaleString('en-US')} borrowed` : null,
+    item.reserved ? `${item.reserved.toLocaleString('en-US')} promised` : null,
+    item.damaged ? `${item.damaged.toLocaleString('en-US')} out of service` : null,
+  ].filter(Boolean);
+
   return (
-    <tbody>
-      <tr>
-        <td>
-          <p className="nm text-ink">{item.name}</p>
-          <p className="text-[12px] text-ink-soft">{item.location || 'No location set'}</p>
-          {item.description ? (
-            <p className="max-w-xs truncate text-[11.5px] text-ink-soft" title={item.description}>
-              {item.description}
+    <li className="border-b border-hairline last:border-b-0">
+      <div className="px-4 py-3">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="nm font-semibold text-ink">{item.name}</p>
+            <p className="text-[12px] text-ink-soft">
+              {item.location || 'No location set'} · {held.length > 0 ? held.join(' · ') : 'All in stock'}
             </p>
-          ) : null}
-          {!item.isActive ? <span className="pill p-muted mt-1">Inactive</span> : null}
-        </td>
-        <td className="muted">
-          {item.owned ? item.owned.toLocaleString('en-US') : 'Not counted'}
-        </td>
-        <td className="muted">
-          {item.damaged ? item.damaged.toLocaleString('en-US') : '—'}
-        </td>
-        <td className="muted">
-          {item.onLoan ? item.onLoan.toLocaleString('en-US') : '—'}
-        </td>
-        <td className="muted">
-          {item.reserved ? item.reserved.toLocaleString('en-US') : '—'}
-        </td>
-        <td>
+            {item.description ? (
+              <p className="truncate text-[11.5px] text-ink-soft" title={item.description}>
+                {item.description}
+              </p>
+            ) : null}
+            {!item.isActive ? <span className="pill p-muted mt-1">Inactive</span> : null}
+          </div>
           {item.owned === 0 ? (
             <span className="pill p-muted">Set a count</span>
           ) : (
-            <>
-              <p className={`inv-free ${item.available === 0 ? 'is-none' : ''}`}>
+            <p className="whitespace-nowrap text-[12px] text-ink-soft">
+              <span className={`inv-free inline ${item.available === 0 ? 'is-none' : ''}`}>
                 {item.available.toLocaleString('en-US')}
-              </p>
-              <div
-                className="inv-bar"
-                role="img"
-                aria-label={`${item.available} of ${serviceable} available`}
-              >
-                <div
-                  className={`inv-bar-fill ${item.available === 0 ? 'is-none' : ''}`}
-                  style={{ width: `${pct}%` }}
-                />
-              </div>
-            </>
+              </span>{' '}
+              of {item.owned.toLocaleString('en-US')}
+            </p>
           )}
-        </td>
-        <td>
-          <div className="flex justify-end">
-            <button
-              type="button"
-              className="cr-btn cr-btn-sm"
-              aria-expanded={editing}
-              onClick={() => setEditing(!editing)}
-            >
-              Count &amp; history
-            </button>
+        </div>
+        {item.owned === 0 ? null : (
+          <div className="inv-bar !w-full" role="img" aria-label={`${item.available} of ${serviceable} available`}>
+            <div className={`inv-bar-fill ${item.available === 0 ? 'is-none' : ''}`} style={{ width: `${pct}%` }} />
           </div>
-        </td>
-      </tr>
+        )}
+        <button
+          type="button"
+          className="mt-2 text-[13px] font-bold text-green hover:underline"
+          aria-expanded={editing}
+          onClick={() => setEditing(!editing)}
+        >
+          Count &amp; history
+        </button>
+      </div>
 
       {editing ? (
-        <tr>
-          <td colSpan={7} className="inv-edit">
-            <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <div className="inv-edit px-4 py-3">
+            <div className="grid gap-5">
               <div className="flex flex-wrap items-end gap-3">
                 <label className="block">
                   <span className="inv-field-label">Where it is kept</span>
@@ -1197,10 +736,9 @@ function EquipmentRowView({
             {canEditCatalog ? (
               <CatalogActions item={item} what="This item" onNotice={onNotice} />
             ) : null}
-          </td>
-        </tr>
+          </div>
       ) : null}
-    </tbody>
+    </li>
   );
 }
 
@@ -1230,33 +768,39 @@ function FacilityRowView({
       : null;
 
   return (
-    <tbody>
-      <tr>
-        <td>
-          <p className="nm text-ink">{facility.name}</p>
-          <p className="text-[12px] text-ink-soft">{facility.location || 'No location set'}</p>
-          {facility.description ? (
-            <p
-              className="max-w-xs truncate text-[11.5px] text-ink-soft"
-              title={facility.description}
-            >
-              {facility.description}
+    <li className="border-b border-hairline last:border-b-0">
+      <div className="px-4 py-3">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="nm font-semibold text-ink">{facility.name}</p>
+            <p className="text-[12px] text-ink-soft">
+              {facility.location || 'No location set'}
+              {facility.capacity ? ` · holds ${facility.capacity.toLocaleString('en-US')} people` : ''}
             </p>
-          ) : null}
-          {!facility.isActive ? <span className="pill p-muted mt-1">Inactive</span> : null}
-        </td>
-        <td className="muted">
-          {facility.capacity ? `${facility.capacity.toLocaleString('en-US')} people` : '—'}
-        </td>
-        <td>
+            <p className="text-[12px] text-ink-soft">
+              {facility.nextAt ? `Next: ${facility.nextAt}` : 'Nothing booked'}
+            </p>
+            {detail ? <p className="text-[12px] text-ink-soft">{detail}</p> : null}
+            {facility.description ? (
+              <p className="truncate text-[11.5px] text-ink-soft" title={facility.description}>
+                {facility.description}
+              </p>
+            ) : null}
+            {!facility.isActive ? <span className="pill p-muted mt-1">Inactive</span> : null}
+          </div>
           <span className={`pill ${facility.tone === 'free' ? 'p-green' : 'p-amber'}`}>
-            {facility.tone === 'free' ? 'Free' : 'In use'}
+            {facility.tone === 'free' ? 'Free now' : 'In use'}
           </span>
-          {detail ? <span className="ml-1 text-[12px] text-ink-soft">{detail}</span> : null}
-        </td>
-        <td className="muted">{facility.nextAt ?? 'Nothing booked'}</td>
-        <td>
-          <div className="flex flex-wrap justify-end gap-2">
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            className="text-[13px] font-bold text-green hover:underline"
+            aria-expanded={editing}
+            onClick={() => setEditing(!editing)}
+          >
+            Details
+          </button>
             {facility.bookingId ? (
               <button
                 type="button"
@@ -1283,22 +827,12 @@ function FacilityRowView({
                 Done
               </button>
             ) : null}
-            <button
-              type="button"
-              className="cr-btn cr-btn-sm"
-              aria-expanded={editing}
-              onClick={() => setEditing(!editing)}
-            >
-              Details
-            </button>
-          </div>
-        </td>
-      </tr>
+        </div>
+      </div>
 
       {editing ? (
-        <tr>
-          <td colSpan={5} className="inv-edit">
-            <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <div className="inv-edit px-4 py-3">
+            <div className="grid gap-5">
               <div className="flex flex-wrap items-end gap-3">
                 <label className="block">
                   <span className="inv-field-label">Where it is</span>
@@ -1364,10 +898,9 @@ function FacilityRowView({
             {canEditCatalog ? (
               <CatalogActions item={facility} what="This venue" onNotice={onNotice} />
             ) : null}
-          </td>
-        </tr>
+          </div>
       ) : null}
-    </tbody>
+    </li>
   );
 }
 

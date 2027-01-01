@@ -237,7 +237,7 @@ export async function updateStock(
       return {
         ok: false,
         message:
-          `${onLoan} ${resource.name} are out on loan` +
+          `${onLoan} ${resource.name} are borrowed` +
           (damaged ? ` and ${damaged} are out of service` : '') +
           `, so the office owns at least ${damaged + onLoan}. Record a loss on the loan instead if some are gone.`,
       };

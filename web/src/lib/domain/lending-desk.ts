@@ -201,7 +201,7 @@ export async function refusal(
   if (wanted > free) {
     return (
       `Not enough ${resource.name}: this lends ${wanted}, but only ${free} are free for those dates.` +
-      ' Lend fewer, reschedule it, or wait for items on loan to come back.'
+      ' Lend fewer, reschedule it, or wait for borrowed items to come back.'
     );
   }
 

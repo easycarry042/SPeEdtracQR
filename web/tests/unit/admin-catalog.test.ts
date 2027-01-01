@@ -713,7 +713,7 @@ describe('the resource catalog', () => {
     bookingCount.mockResolvedValue(2);
 
     await expect(deleteResource(7)).rejects.toThrow(
-      'Monoblock Chairs has 2 live bookings (waiting, promised or out on loan)',
+      'Monoblock Chairs has 2 live bookings (waiting, promised or borrowed)',
     );
 
     expect(resourceDelete).not.toHaveBeenCalled();

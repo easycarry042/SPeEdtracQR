@@ -848,7 +848,7 @@ export async function deleteResource(resourceId: number): Promise<{ message: str
 
   if (live > 0) {
     throw new ActionError(
-      `${existing.name} has ${live} live ${live === 1 ? 'booking' : 'bookings'} (waiting, promised or out on loan), so it cannot be deleted. Deactivate it instead, or finish those first.`,
+      `${existing.name} has ${live} live ${live === 1 ? 'booking' : 'bookings'} (waiting, promised or borrowed), so it cannot be deleted. Deactivate it instead, or finish those first.`,
     );
   }
 
