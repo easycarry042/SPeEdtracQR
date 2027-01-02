@@ -1,3 +1,4 @@
+import { CURRENT_STOP, ChainNode, chainState } from '@/components/internal/chain-node';
 import Link from 'next/link';
 import { DocumentStatus } from '@/lib/domain/document-status';
 import type { InternalRequestDetail } from '@/lib/domain/internal-request';
@@ -112,14 +113,7 @@ export function InternalRequestView({
               <div className="mt-3">
                 <ol className="text-ink">
                   <li className="flex gap-3">
-                    <div className="flex flex-col items-center">
-                      <span className="flex h-8 w-8 items-center justify-center rounded-full bg-green text-sm font-bold text-white">
-                        ✓
-                      </span>
-                      {detail.chain.length > 0 || showOpenEndedNext ? (
-                        <span className="w-px flex-1 bg-green-wash" />
-                      ) : null}
-                    </div>
+                    <ChainNode state="done" last={detail.chain.length === 0 && !showOpenEndedNext} />
                     <div className="pb-5">
                       <p className="text-base font-semibold text-ink">
                         {detail.filedByOffice ?? 'Filing office'}
@@ -148,38 +142,15 @@ export function InternalRequestView({
 
                     return (
                       <li key={step.id} className="flex gap-3">
-                        <div className="flex flex-col items-center">
-                          {isCurrent ? (
-                            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-brass text-sm font-bold text-white ring-4 ring-status-amber-wash">
-                              {index + 1}
-                            </span>
-                          ) : isApproved ? (
-                            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-green text-sm font-bold text-white">
-                              ✓
-                            </span>
-                          ) : isForwarded ? (
-                            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-green-wash text-sm font-bold text-green-deep ring-1 ring-green/40">
-                              →
-                            </span>
-                          ) : isHalted ? (
-                            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-status-red text-sm font-bold text-white">
-                              ✕
-                            </span>
-                          ) : (
-                            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#eef2ef] text-sm font-bold text-ink-soft ring-1 ring-hairline-strong">
-                              {index + 1}
-                            </span>
-                          )}
-                          {!isLast ? (
-                            <span
-                              className={`w-px flex-1 ${
-                                isApproved ? 'bg-green-wash' : 'bg-hairline'
-                              }`}
-                            />
-                          ) : null}
-                        </div>
+                        <ChainNode state={chainState(step.status)} number={index + 1} last={isLast} />
 
-                        <div className="pb-5">
+                        <div className="min-w-0 flex-1 pb-5">
+                          <div className={isCurrent ? CURRENT_STOP : ''}>
+                          {isCurrent ? (
+                            <p className="text-[length:var(--fs-caption)] font-bold uppercase tracking-wider text-status-amber">
+                              Current office
+                            </p>
+                          ) : null}
                           <p
                             className={`flex flex-wrap items-center gap-1.5 text-base font-semibold ${
                               isCurrent
@@ -260,6 +231,7 @@ export function InternalRequestView({
                               <ReviewLadder levels={step.reviews} headRow={isCurrent} />
                             </div>
                           ) : null}
+                          </div>
                         </div>
                       </li>
                     );
@@ -267,11 +239,7 @@ export function InternalRequestView({
 
                   {showOpenEndedNext ? (
                     <li className="flex gap-3">
-                      <div className="flex flex-col items-center">
-                        <span className="flex h-8 w-8 items-center justify-center rounded-full border border-dashed border-hairline-strong bg-white text-sm font-bold text-ink-soft">
-                          ?
-                        </span>
-                      </div>
+                      <ChainNode state="open" last />
                       <div className="pb-1">
                         <p className="text-base font-semibold text-ink-soft">Next office</p>
                         <p className="text-sm text-ink-soft">

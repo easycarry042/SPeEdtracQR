@@ -537,7 +537,7 @@ export function FilingForm({
           {/* ============ STEP 1: Details ============ */}
           {step === 1 ? (
             <div className="grid min-h-full grid-cols-1 gap-6 md:grid-cols-2 md:grid-rows-[1fr]">
-              <div className="flex flex-col gap-5">
+              <div className="flex flex-col gap-3">
                 <fieldset className="min-w-0">
                   <legend className="st-filter-label">
                     How should it be sent? <span className="text-status-red">*</span>

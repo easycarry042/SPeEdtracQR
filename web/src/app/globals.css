@@ -4806,6 +4806,28 @@ body:has(.admin-shell) .asw-menu-btn {
     .lp-card:hover, .lp-card[data-active], .lp-press:hover { transform: none; }
 }
 
+/* The filing form fits its modal without scrolling: a taller card and tighter
+   spacing than the review modals. The body can still scroll on a very short
+   window, so nothing is ever cut off. */
+@media (min-width: 640px) {
+    .ff-modal-card.dm-fixed.dm-fit { height: min(calc(100vh / var(--ui-zoom) - 24px), 720px); }
+    .ff-modal-card .dm-head { padding-top: 8px; padding-bottom: 8px; }
+    .ff-modal-card .dm-body { padding-top: 12px; padding-bottom: 12px; }
+    .ff-modal-card .dm-foot { padding-top: 8px; padding-bottom: 10px; }
+    .ff-modal-card .st-filter-label { margin-bottom: 3px; }
+    .ff-modal-card .st-filter-field { min-height: 38px; height: 38px; }
+    .ff-modal-card .st-tabs.ff-route-mode { min-height: 40px; }
+    .ff-modal-card .ff-route { margin-top: 6px; padding: 10px 16px 8px; }
+    .ff-modal-card .ff-route-node { width: 24px; height: 24px; }
+    .ff-modal-card .ff-route-node.is-own,
+    .ff-modal-card .ff-route.is-set .ff-route-node.is-next { border-width: 6px; }
+    .ff-modal-card .ff-route-line { height: 6px; }
+    .ff-modal-card .ff-route-labels { margin-top: 5px; line-height: 1.25; }
+    .ff-modal-card .ff-upload { min-height: 220px; }
+    .ff-modal-card .dm-info-row { padding-top: 6px; padding-bottom: 6px; }
+    .ff-modal-card .ff-stage { min-height: 200px; }
+}
+
 /* The filing form's modal (requests/create/filing-modal.tsx). On a phone it
    takes the whole screen: a two-step form with an upload is too cramped in a
    floating card. */
