@@ -204,7 +204,7 @@ export function SidebarLinks({ user, badges }: { user: NavUser; badges: Badges }
         </Row>
       ) : null}
 
-      {user.canManageBookings ? (
+      {user.canManageBookings || user.isSupervisor ? (
         <Row href={routes.bookingsIndex()} active={on('/bookings')}>
           <span className={GLYPH}>
             {/* eslint-disable-next-line @next/next/no-img-element */}

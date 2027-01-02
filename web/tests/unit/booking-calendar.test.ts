@@ -2,18 +2,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { addDays, now, startOfDay } from '@/lib/time';
 
 /**
- * Port of `BookingCalendarTest`: overlapping bookings on the same resource are
- * flagged (both of them), a different resource at the same time is not, and
- * the calendar's controls need `manage bookings`.
+ * The calendar lists approved reservations and approved dated requests, flags
+ * both bookings of an overlap on one resource, and its controls need
+ * `manage bookings`.
  */
 const findMany = vi.fn();
+const findDocuments = vi.fn();
 const currentActor = vi.fn();
 const notYoursToDecide = vi.fn();
 const approve = vi.fn();
 const reschedule = vi.fn();
 const cancel = vi.fn();
 
-vi.mock('@/lib/db', () => ({ db: { bookings: { findMany } }, toId: Number, id: BigInt }));
+vi.mock('@/lib/db', () => ({ db: { bookings: { findMany }, documents: { findMany: findDocuments } }, toId: Number, id: BigInt }));
 vi.mock('@/lib/auth/actor', () => ({ currentActor }));
 vi.mock('@/lib/domain/lending-desk', () => ({ approve, notYoursToDecide, reschedule, cancel }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
@@ -29,14 +30,19 @@ function booking(id: number, resourceId: number, starts: Date, ends: Date) {
     resource_id: BigInt(resourceId),
     starts_at: starts,
     ends_at: ends,
-    status: 'pending',
+    status: 'approved',
+    quantity: null,
     resource: { name: `Court ${resourceId}`, kind: 'facility' },
-    document: { tracking_number: `SPD-20261023-ABC23${id}`, citizen_name: 'Juan', quantity: null },
+    document: {
+      tracking_number: `SPD-20261023-ABC23${id}`, document_type: 'Court', citizen_name: 'Juan', purpose: null,
+      quantity: null, status: 'completed', assigned_to: null, assignee: null, department: null,
+    },
   };
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
+  findDocuments.mockResolvedValue([]);
   approve.mockResolvedValue(null);
   reschedule.mockResolvedValue(null);
   cancel.mockResolvedValue(null);
@@ -51,31 +57,40 @@ describe('calendar', () => {
     ]);
 
     const data = await calendar();
-    const day = Object.values(data.byDate)[0];
 
-    expect(day.map((b) => [b.id, b.conflict])).toEqual([
+    expect(data.bookings.map((b) => [b.id, b.conflict])).toEqual([
       [1, true],
-      [2, true],
       [3, false],
+      [2, true],
     ]);
-    expect(Object.values(data.meta)[0]).toEqual({ count: 3, conflict: true });
   });
 
-  it('opens on the first booked day when today has none, and lists only later days as upcoming', async () => {
-    findMany.mockResolvedValue([booking(1, 1, at(3, 9), at(3, 10))]);
-
-    const data = await calendar();
-
-    expect(data.defaultDate).toBe(Object.keys(data.byDate)[0]);
-    expect(data.upcoming).toHaveLength(1);
-  });
-
-  it('reads upcoming, non-cancelled bookings only', async () => {
+  it('reads approved reservations and approved requests only', async () => {
     findMany.mockResolvedValue([]);
 
     await calendar();
 
-    expect(findMany.mock.calls[0][0].where).toMatchObject({ status: { not: 'cancelled' } });
+    expect(findMany.mock.calls[0][0].where).toMatchObject({ status: 'approved' });
+    expect(findDocuments.mock.calls[0][0].where.AND[1]).toMatchObject({
+      status: { in: ['completed', 'approved'] },
+      bookings: { none: {} },
+    });
+  });
+
+  it('puts an approved service on its date, once, with its times', async () => {
+    findMany.mockResolvedValue([]);
+    findDocuments.mockResolvedValue([
+      {
+        id: 9n, tracking_number: 'SPD-20261023-ABC239', document_type: 'Program Assistance', citizen_name: 'Juan',
+        purpose: 'Program', quantity: null, status: 'completed', assigned_to: 1n, assignee: { name: 'Ana Cruz' },
+        department: null, needed_by: at(10, 0), claim_date: null, details: 'Linggo\nStart time: 9:00 AM\nVenue of the program: Plaza',
+      },
+    ]);
+
+    const { bookings } = await calendar();
+
+    expect(bookings).toHaveLength(1);
+    expect(bookings[0]).toMatchObject({ id: null, kind: 'service', chip: 'Program', assignee: 'Ana Cruz', window: '9:00 AM' });
   });
 });
 

@@ -1395,6 +1395,32 @@ aside.sidebar-pinned {
 }
 .bk-dow-sun { color: #a50003; }
 
+/* Booking kinds: venue green, equipment amber, service blue. */
+.bk-venue { --bk-bg: #e3f1e7; --bk-ink: var(--green-deep); --bk-dot: var(--green); }
+.bk-equipment { --bk-bg: var(--status-amber-wash, #fdf0d5); --bk-ink: var(--status-amber, #8a5a00); --bk-dot: #c98a00; }
+.bk-service { --bk-bg: #e3ecfa; --bk-ink: #1d4f91; --bk-dot: #2f5fb0; }
+.bk-dot { display: inline-block; width: 8px; height: 8px; flex: none; border-radius: 2px; background: var(--bk-dot); }
+.bk-chips { display: flex; width: 100%; flex-direction: column; gap: 3px; }
+.bk-chip {
+    overflow: hidden; padding: 1px 6px;
+    border-radius: 6px;
+    background: var(--bk-bg); color: var(--bk-ink);
+    font-size: var(--fs-caption); font-weight: 700;
+    text-overflow: ellipsis; white-space: nowrap;
+}
+.bk-chip.is-clash { background: var(--red-wash); color: var(--red); }
+.bk-more { font-size: var(--fs-caption); color: var(--ink-soft); }
+.bk-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.bk-filters button {
+    display: inline-flex; align-items: center; gap: 6px;
+    min-height: 34px; padding: 0 12px;
+    border: 1px solid var(--hairline-strong); border-radius: 9999px;
+    font-size: var(--fs-small); font-weight: 600; color: var(--ink);
+}
+.bk-filters button:hover { background: var(--green-wash); }
+.bk-filters button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.bk-filters button[aria-pressed='true'] { border-color: var(--green); background: var(--green-wash); color: var(--green-deep); }
+
 .bk-weeks { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; }
 .bk-week { display: grid; flex: 1 1 0; grid-template-columns: repeat(7, minmax(0, 1fr)); border-bottom: 1px solid var(--hairline); }
 .bk-week:last-child { border-bottom: 0; }
@@ -1403,7 +1429,7 @@ aside.sidebar-pinned {
     position: relative;
     display: flex; width: 100%; height: 100%;
     min-height: 64px;
-    flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 4px;
+    flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 4px;
     padding: 8px 10px;
     border-right: 1px solid var(--hairline);
     text-align: left;

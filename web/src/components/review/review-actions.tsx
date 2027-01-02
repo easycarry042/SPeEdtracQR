@@ -517,6 +517,17 @@ export function ReviewActions({
                   >
                     {row.supervisorNotes ? 'Resubmit for Supervisor Review' : 'Submit for Supervisor Review'}
                   </button>
+                  {/* The staff member's choice: finish it themselves, unless a supervisor sent it back. */}
+                  {row.isMine && !row.supervisorNotes ? (
+                    <button
+                      type="button"
+                      className="btn-step btn-step-fwd"
+                      disabled={pending}
+                      onClick={() => setDialog('approve_clearance')}
+                    >
+                      Approve
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     className="btn-step btn-step-return"
@@ -743,6 +754,7 @@ export function ReviewActions({
       {dialog === 'approve_clearance' ? (
         <ApproveClearanceDialog
           row={row}
+          bySelf={mode === 'staff'}
           pending={pending}
           errors={errors}
           onCancel={() => setDialog(null)}
@@ -1163,12 +1175,15 @@ function ClearanceDialog({
 
 function ApproveClearanceDialog({
   row,
+  bySelf = false,
   pending,
   errors,
   onCancel,
   onSubmit,
 }: {
   row: ReviewRow;
+  /** The assigned staff member approving without a supervisor. */
+  bySelf?: boolean;
   pending: boolean;
   errors: string[];
   onCancel: () => void;
@@ -1189,15 +1204,20 @@ function ApproveClearanceDialog({
   const unchecked = row.requirements.filter(
     (requirement) => requirement.isMandatory && !requirement.verified,
   );
+  // For staff, a venue with no clash is approved along with the request.
   const bookingWaiting =
-    row.booking !== null && (row.booking.state === 'pending' || row.booking.state === 'cancelled');
+    row.booking !== null &&
+    (row.booking.state === 'cancelled' ||
+      (row.booking.state === 'pending' && (!bySelf || row.booking.isEquipment || row.booking.clash)));
   const facilityResourceId =
     row.booking && !row.booking.isEquipment ? row.booking.resourceId : null;
 
   return (
     <DialogShell title="Approve Request" errors={errors}>
       <p className="gate-claim-hint">
-        {row.claimDatePolicy === 'none'
+        {bySelf
+          ? `Approves this request yourself, without supervisor review. It is marked ${row.claimDatePolicy === 'none' ? 'Complete' : 'Ready for Claim'} and the citizen is notified now.`
+          : row.claimDatePolicy === 'none'
           ? 'Approves staff verification and marks this service request Complete, notifying the citizen.'
           : 'Approves staff verification and marks this request Complete / Ready for Claim, notifying the citizen.'}
       </p>
@@ -1272,7 +1292,7 @@ function ApproveClearanceDialog({
         <button
           type="button"
           className="cr-btn cr-btn-primary"
-          disabled={pending || unchecked.length > 0 || bookingWaiting}
+          disabled={pending || unchecked.length > 0 || bookingWaiting || (bySelf && row.claimDatePolicy === 'required' && !claimDate)}
           onClick={() =>
             onSubmit({
               claimDate: row.claimDatePolicy === 'none' ? null : claimDate || null,

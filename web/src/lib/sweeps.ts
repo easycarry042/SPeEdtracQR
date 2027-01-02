@@ -13,7 +13,8 @@ import { holdOverdueMail, slaBreachMail, slaWarningMail } from '@/lib/mail/sla-a
 import * as lendingDesk from '@/lib/domain/lending-desk';
 import { tracking } from '@/lib/config';
 import { ACCEPTANCE_WINDOW_HOURS } from '@/lib/domain/takeover';
-import { addHours, diffInDays, diffInHours, now } from '@/lib/time';
+import { scheduled } from '@/lib/domain/booking-calendar';
+import { addDays, addHours, diffInDays, diffInHours, now, toDateString } from '@/lib/time';
 
 /**
  * The three scheduled sweeps, ported from `app/Console/Commands`.
@@ -563,8 +564,57 @@ export async function reclaimUnacceptedRequests(
   };
 }
 
+/** How many days ahead of a scheduled activity its people are reminded. */
+const REMIND_DAYS_AHEAD = [3, 1];
+
+/**
+ * Bells the assigned staff member (the office's supervisors when nobody is)
+ * about approved work coming up. Safe to run twice: each bell's `event` names
+ * the entry, its date and how far ahead, and is not sent again.
+ */
+export async function remindUpcomingBookings(): Promise<SweepResult> {
+  const days = new Map(REMIND_DAYS_AHEAD.map((ahead) => [toDateString(addDays(now(), ahead)), ahead]));
+  const due = (await scheduled({})).filter((entry) => days.has(entry.day));
+  let reminded = 0;
+
+  for (const entry of due) {
+    const ahead = days.get(entry.day)!;
+    const event = `booking_upcoming:${entry.key}:${entry.day}:${ahead}`;
+
+    if (await db.notifications.findFirst({ where: { data: { contains: event } }, select: { id: true } })) {
+      continue;
+    }
+
+    const document = await db.documents.findUnique({
+      where: { tracking_number: entry.trackingNumber },
+      select: { assigned_to: true, department_id: true },
+    });
+    const recipients = document?.assigned_to
+      ? [toId(document.assigned_to)]
+      : (await usersWithRole(ROLE_SUPERVISOR, document?.department_id ? toId(document.department_id) : null)).map(
+          (user) => user.id,
+        );
+
+    await notifyMany(recipients, {
+      title: `${ahead === 1 ? 'Tomorrow' : `In ${ahead} days`}: ${entry.title}`,
+      body: `${entry.upcomingLabel}${entry.window ? `, ${entry.window}` : ''} for ${entry.requester}.`,
+      url: routes.bookingsIndex({ day: entry.day }),
+      tracking_number: entry.trackingNumber,
+      event,
+    });
+    reminded += 1;
+  }
+
+  return {
+    job: 'upcoming-bookings',
+    summary: `${reminded} upcoming booking reminder(s)`,
+    counts: { upcomingReminded: reminded },
+  };
+}
+
 /** Every sweep, by the Artisan name it had, so the cron route can dispatch by job. */
 export const SWEEPS: Record<string, () => Promise<SweepResult>> = {
+  'upcoming-bookings': remindUpcomingBookings,
   'check-sla': checkDocumentSla,
   'check-holds': checkDocumentHolds,
   'check-overdue-loans': checkOverdueLoans,
@@ -573,11 +623,12 @@ export const SWEEPS: Record<string, () => Promise<SweepResult>> = {
     const sla = await checkDocumentSla();
     const holds = await checkDocumentHolds();
     const loans = await checkOverdueLoans();
+    const upcoming = await remindUpcomingBookings();
 
     return {
       job: 'daily',
-      summary: `Daily sweep: ${sla.summary} | ${holds.summary} | ${loans.summary}`,
-      counts: { ...sla.counts, ...holds.counts, ...loans.counts },
+      summary: `Daily sweep: ${sla.summary} | ${holds.summary} | ${loans.summary} | ${upcoming.summary}`,
+      counts: { ...sla.counts, ...holds.counts, ...loans.counts, ...upcoming.counts },
     };
   },
 };

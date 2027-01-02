@@ -48,6 +48,7 @@ const SELECT = {
   notify_citizen: true,
   created_at: true,
   claim_date: true,
+  supervisor_notes: true,
   remarks: true,
 } as const;
 
@@ -425,28 +426,7 @@ export async function submitForClearance(
     await setClaimDate(documentId, actor, claimDate);
   }
 
-  // If this request holds a pending facility reservation, approve it atomically when submitting
-  // for supervisor review so the reservation never stays orphaned in pending state.
-  if (db.bookings?.findFirst) {
-    const pendingBooking = await db.bookings.findFirst({
-      where: { document_id: document.id },
-      select: { id: true, status: true, resource: { select: { kind: true } } },
-    });
-
-    if (
-      pendingBooking &&
-      pendingBooking.status === 'pending' &&
-      pendingBooking.resource &&
-      !isEquipment(pendingBooking.resource)
-    ) {
-      const { approve: approveBooking } = await import('@/lib/domain/lending-desk');
-      const refusal = await approveBooking(toId(pendingBooking.id), null);
-
-      if (refusal) {
-        throw new ActionError(refusal);
-      }
-    }
-  }
+  await approvePendingFacility(documentId);
 
   const trimmed = (note ?? '').trim() || null;
 
@@ -507,25 +487,66 @@ export async function submitForClearance(
 }
 
 /**
- * Supervisor Approves Clearance: Pending Approval → Ready for Claim (Completed).
- * Validates staff's work and requirements, marks complete, and triggers citizen notification.
+ * A venue reservation still waiting is approved with the request, so it never
+ * stays orphaned in pending. Borrowed equipment needs a quantity, so it is
+ * approved on its own card first.
+ */
+async function approvePendingFacility(documentId: number): Promise<void> {
+  if (!db.bookings?.findFirst) {
+    return;
+  }
+
+  const pending = await db.bookings.findFirst({
+    where: { document_id: id(documentId) },
+    select: { id: true, status: true, resource: { select: { kind: true } } },
+  });
+
+  if (pending && pending.status === 'pending' && pending.resource && !isEquipment(pending.resource)) {
+    const { approve: approveBooking } = await import('@/lib/domain/lending-desk');
+    const refusal = await approveBooking(toId(pending.id), null);
+
+    if (refusal) {
+      throw new ActionError(refusal);
+    }
+  }
+}
+
+/**
+ * Approval: → Ready for Claim (Completed), and the citizen is told. Two ways in:
+ * the assigned staff member approves their own Ongoing request, or a supervisor
+ * confirms one submitted to them. Work a supervisor returned must go back to
+ * them: staff cannot approve past the correction.
  */
 export async function approveClearance(
   documentId: number,
   actor: Actor | null,
   input?: { claimDate?: string | null; note?: string | null },
 ): Promise<{ message: string }> {
-  if (!actor || (!canViewAll(actor) && !actor.can('assign documents'))) {
+  if (!actor) {
     throw new ActionError('Only a supervisor or administrator can approve clearance.', 403);
   }
 
   const document = await loadOrFail(documentId);
-  assertOwnOffice(document, actor);
   const stage = statusOf(document);
+  const bySelf =
+    stage === DocumentStatus.InProgress &&
+    actor.can('advance documents') &&
+    document.assigned_to !== null &&
+    toId(document.assigned_to) === actor.id;
 
-  // Only work the staff member has submitted (or a request left on the retired
-  // Approved stage) — a supervisor never signs off work nobody has done.
-  if (stage !== DocumentStatus.InReview && stage !== DocumentStatus.Approved) {
+  if (!bySelf && !canViewAll(actor) && !actor.can('assign documents')) {
+    throw new ActionError('Only a supervisor or administrator can approve clearance.', 403);
+  }
+
+  assertOwnOffice(document, actor);
+
+  if (bySelf && (document.supervisor_notes ?? '').trim() !== '') {
+    throw new ActionError('Your supervisor returned this for revision. Resubmit it for their review.');
+  }
+
+  // A supervisor never signs off work nobody has done: only what its staff
+  // member submitted (or a request left on the retired Approved stage).
+  if (!bySelf && stage !== DocumentStatus.InReview && stage !== DocumentStatus.Approved) {
     throw new ActionError(
       `This request is ${statusLabel(stage)}. It can be confirmed once its staff member submits it for review.`,
     );
@@ -533,7 +554,18 @@ export async function approveClearance(
 
   const trimmed = (input?.note ?? '').trim() || null;
 
-  await validate({ id: documentId }, DocumentStatus.Completed, trimmed, actor);
+  if (bySelf) {
+    // The checks submitting for review makes, claiming date included.
+    if (input?.claimDate?.trim()) {
+      await setClaimDate(documentId, actor, input.claimDate);
+    }
+    await approvePendingFacility(documentId);
+    await validate({ id: documentId }, DocumentStatus.InReview, trimmed);
+    // No actor: the gate's supervisor check is the one thing this path skips.
+    await validate({ id: documentId }, DocumentStatus.Completed, trimmed);
+  } else {
+    await validate({ id: documentId }, DocumentStatus.Completed, trimmed, actor);
+  }
 
   const typeRow = db.request_types?.findFirst
     ? await db.request_types.findFirst({
@@ -565,8 +597,8 @@ export async function approveClearance(
     data: {
       ...statusChangeData(DocumentStatus.Completed),
       ...(claimDay ? { claim_date: claimDay } : {}),
-      reviewed_by: id(actor.id),
-      reviewed_at: stamp,
+      // `reviewed_*` is a supervisor's review; a staff approval has none.
+      ...(bySelf ? {} : { reviewed_by: id(actor.id), reviewed_at: stamp }),
       supervisor_notes: null,
       decided_by: id(actor.id),
       decided_at: stamp,
@@ -576,7 +608,7 @@ export async function approveClearance(
 
   await logOnDocument(
     documentId,
-    `Supervisor confirmed: ${statusLabel(stage)} → ${statusLabel(DocumentStatus.Completed)}`,
+    `${bySelf ? 'Approved by staff' : 'Supervisor confirmed'}: ${statusLabel(stage)} → ${statusLabel(DocumentStatus.Completed)}`,
     actor.id,
     { from: stage, to: DocumentStatus.Completed, ...(trimmed ? { note: trimmed } : {}) },
   );
@@ -586,7 +618,7 @@ export async function approveClearance(
     documentId,
     isServiceWithoutClaim
       ? `Approved by ${actor.name} — Complete`
-      : `Confirmed by ${actor.name} — Ready for Claim`,
+      : `${bySelf ? 'Approved' : 'Confirmed'} by ${actor.name} — Ready for Claim`,
   );
 
   // Email / SMS / the citizen's thread; the note goes to the citizen as instructions.
@@ -607,9 +639,13 @@ export async function approveClearance(
     });
   }
 
+  if (bySelf) {
+    await notifyOfficeOfProgress(document, actor, 'finished');
+  }
+
   return {
-    message: isServiceWithoutClaim
-      ? `Approved ${document.tracking_number}. It is now Complete.`
+    message: isServiceWithoutClaim || bySelf
+      ? `Approved ${document.tracking_number}. It is now ${isServiceWithoutClaim ? 'Complete' : 'Ready for Claim'}.`
       : `Confirmed ${document.tracking_number}. It is now Ready for Claim.`,
   };
 }

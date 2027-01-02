@@ -94,6 +94,7 @@ const RULES: Rule[] = [
   [/^Opened requirement "([\s\S]+)"$/, K.Reviewed, 'Requirement opened', first],
   [/^Reviewed requirement "([\s\S]+)": ([\s\S]+)$/, K.Reviewed, 'Requirement reviewed', (m) => `${m[1]}: ${m[2]}`],
   [/^Submitted for clearance: ([\s\S]+)$/, K.Forwarded, 'Submitted for supervisor review', first],
+  [/^Approved by staff: ([\s\S]+)$/, K.Completed, 'Approved and released', first],
   [/^Supervisor confirmed: ([\s\S]+)$/, K.Completed, 'Confirmed and released', first],
   [/^Approved booking for ([\s\S]+)$/, K.Approved, 'Booking approved', first],
   [/^Returned to staff for corrections: ([\s\S]+)$/, K.Returned, 'Returned to staff for corrections', first],

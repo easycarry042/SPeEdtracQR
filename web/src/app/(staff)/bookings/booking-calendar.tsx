@@ -2,11 +2,19 @@
 
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { approveBooking, cancelBooking, rescheduleBooking } from '@/app/actions/bookings';
-import type { CalendarBooking, CalendarData } from '@/lib/domain/booking-calendar';
+import { cancelBooking, rescheduleBooking } from '@/app/actions/bookings';
+import type { BookingKind, CalendarBooking, CalendarData } from '@/lib/domain/booking-calendar';
 import { useConfirm, type ConfirmOptions } from '@/components/confirm-dialog';
 
-/** Port of the `bookingCalendar` Alpine component. */
+/** A month of approved, dated work; see `lib/domain/booking-calendar.ts`. */
+const FILTERS: Array<{ key: BookingKind | 'all'; label: string }> = [
+  { key: 'all', label: 'All' },
+  { key: 'venue', label: 'Venues' },
+  { key: 'equipment', label: 'Equipment' },
+  { key: 'service', label: 'Services' },
+];
+/** Within this many days, an entry is flagged for preparation. */
+const SOON_DAYS = 7;
 const DOWS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 const iso = (d: Date): string =>
@@ -16,7 +24,8 @@ const fromIso = (value: string): Date => new Date(`${value}T00:00:00`);
 
 type Notice = { ok: boolean; message: string } | null;
 
-export function BookingCalendar({ data }: { data: CalendarData }) {
+export function BookingCalendar({ data, canManage }: { data: CalendarData; canManage: boolean }) {
+  const [filter, setFilter] = useState<BookingKind | 'all'>('all');
   const [selected, setSelected] = useState(data.defaultDate);
   const [view, setView] = useState(() => {
     const base = fromIso(data.defaultDate);
@@ -77,12 +86,11 @@ export function BookingCalendar({ data }: { data: CalendarData }) {
           day: date.getDate(),
           iso: key,
           outside: date.getMonth() !== month,
-          meta: data.meta[key] ?? null,
           label: date.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }),
         };
       }),
     );
-  }, [view, data.meta]);
+  }, [view]);
 
   const select = (day: string): void => {
     setSelected(day);
@@ -97,7 +105,17 @@ export function BookingCalendar({ data }: { data: CalendarData }) {
 
   const shortLabel = fromIso(selected).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   const monthLabel = view.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
-  const dayBookings = data.byDate[selected] ?? [];
+  const shown = data.bookings.filter((booking) => filter === 'all' || booking.kind === filter);
+  const byDate: Record<string, CalendarBooking[]> = {};
+
+  for (const booking of shown) {
+    (byDate[booking.day] ??= []).push(booking);
+  }
+
+  const dayBookings = byDate[selected] ?? [];
+  const upcoming = shown.filter((booking) => booking.day > data.today);
+  const daysAway = (day: string): number =>
+    Math.round((fromIso(day).getTime() - fromIso(data.today).getTime()) / 86_400_000);
 
   return (
     <div className="page-shell">
@@ -113,7 +131,7 @@ export function BookingCalendar({ data }: { data: CalendarData }) {
 
       <div className="grid min-h-0 flex-1 gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
         <section className="bk-card min-h-[520px] lg:min-h-0" aria-label="Reservation calendar">
-          <div className="bk-card-head">
+          <div className="bk-card-head flex-wrap">
             <div className="relative" ref={pickerRef}>
               <h2>
                 <button
@@ -189,6 +207,15 @@ export function BookingCalendar({ data }: { data: CalendarData }) {
               ) : null}
             </div>
 
+            <div className="bk-filters" role="group" aria-label="Show">
+              {FILTERS.map(({ key, label }) => (
+                <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}>
+                  {key === 'all' ? null : <span className={`bk-dot bk-${key}`} aria-hidden="true" />}
+                  {label}
+                </button>
+              ))}
+            </div>
+
             <div className="bk-nav" role="group" aria-label="Change month">
               <button type="button" onClick={() => setView(new Date(view.getFullYear(), view.getMonth() - 1, 1))} aria-label="Previous month">
                 <Chevron d="M15 19l-7-7 7-7" />
@@ -231,7 +258,9 @@ export function BookingCalendar({ data }: { data: CalendarData }) {
                   ]
                     .filter(Boolean)
                     .join(' ');
-                  const count = cell.meta && !cell.outside ? cell.meta.count : 0;
+                  const entries = byDate[cell.iso] ?? [];
+                  const count = entries.length;
+                  const clash = entries.some((entry) => entry.conflict);
 
                   return (
                     <div key={cell.iso} className="h-full">
@@ -244,14 +273,19 @@ export function BookingCalendar({ data }: { data: CalendarData }) {
                         aria-label={
                           cell.label +
                           (count > 0
-                            ? `, ${count} ${count === 1 ? 'booking' : 'bookings'}${cell.meta?.conflict ? ', with an overlap to resolve' : ''}`
+                            ? `, ${entries.map((entry) => entry.title).join(', ')}${clash ? ', with an overlap to resolve' : ''}`
                             : '')
                         }
                       >
                         <span className="bk-day-n">{cell.day}</span>
                         {count > 0 ? (
-                          <span className={`bk-count${cell.meta?.conflict ? ' is-clash' : ''}`}>
-                            {count} {count === 1 ? 'booking' : 'bookings'}
+                          <span className="bk-chips">
+                            {entries.slice(0, 2).map((entry) => (
+                              <span key={entry.key} className={`bk-chip bk-${entry.kind}${entry.conflict ? ' is-clash' : ''}`}>
+                                {entry.chip}
+                              </span>
+                            ))}
+                            {count > 2 ? <span className="bk-more">+{count - 2} more</span> : null}
                           </span>
                         ) : null}
                       </button>
@@ -264,45 +298,49 @@ export function BookingCalendar({ data }: { data: CalendarData }) {
         </section>
 
         <div className="flex min-h-0 flex-col gap-5">
-          <section className="bk-card min-h-[260px] flex-1" aria-label="Reservations on the selected day">
+          <section className="bk-card min-h-[260px] flex-1" aria-label="Scheduled on the selected day">
             <div className="bk-card-head">
-              <h2 className="bk-title">{selected === data.today ? 'Booked today' : `Booked ${shortLabel}`}</h2>
+              <h2 className="bk-title">{selected === data.today ? 'Scheduled today' : `Scheduled on ${shortLabel}`}</h2>
               <span className="bk-head-count">{dayBookings.length}</span>
             </div>
             <div className="bk-card-body">
               {dayBookings.length === 0 ? (
-                <Empty icon="calendar">
-                  {selected === data.today ? 'There are no reservations today' : 'There are no reservations on this day'}
-                </Empty>
+                <Empty icon="calendar">Nothing approved is scheduled on this day</Empty>
               ) : (
-                dayBookings.map((booking) => <DayItem key={booking.id} booking={booking} onNotice={setNotice} />)
+                dayBookings.map((booking) => (
+                  <DayItem key={booking.key} booking={booking} canManage={canManage} onNotice={setNotice} />
+                ))
               )}
             </div>
           </section>
 
-          <section className="bk-card min-h-[260px] flex-1" aria-label="Upcoming reservations">
+          <section className="bk-card min-h-[260px] flex-1" aria-label="Coming up next">
             <div className="bk-card-head">
-              <h2 className="bk-title">Upcoming</h2>
-              <span className="bk-head-count">{data.upcoming.length}</span>
+              <h2 className="bk-title">Coming up next</h2>
+              <span className="bk-head-count">{upcoming.length}</span>
             </div>
             <div className="bk-card-body">
-              {data.upcoming.length === 0 ? (
-                <Empty icon="clock">There are no upcoming reservations</Empty>
+              {upcoming.length === 0 ? (
+                <Empty icon="clock">There is nothing coming up</Empty>
               ) : (
-                data.upcoming.map((booking) => (
-                  // Each row jumps the calendar to that day.
-                  <button key={booking.id} type="button" onClick={() => select(booking.day)} className="bk-item">
-                    <div className="flex items-start justify-between gap-3">
-                      <p className="bk-item-title">{booking.resource}</p>
-                      <span className="shrink-0 text-[length:var(--fs-small)] font-semibold text-ink-soft">{booking.upcomingLabel}</span>
-                    </div>
-                    <p className="bk-item-line">{booking.upcomingWindow}</p>
-                    <div className="mt-1.5 flex items-center justify-between gap-2">
-                      <p className="bk-item-meta !mt-0 truncate">Requested by {booking.requester}</p>
-                      <StatusPill status={booking.status} />
-                    </div>
-                  </button>
-                ))
+                upcoming.map((booking) => {
+                  const away = daysAway(booking.day);
+
+                  return (
+                    // Each row jumps the calendar to that day.
+                    <button key={booking.key} type="button" onClick={() => select(booking.day)} className="bk-item">
+                      <p className="bk-item-title">
+                        <span className={`bk-dot bk-${booking.kind}`} aria-hidden="true" /> {booking.title}
+                      </p>
+                      <p className="bk-item-meta">
+                        {booking.upcomingLabel}, {booking.requester}
+                      </p>
+                      {away <= SOON_DAYS ? (
+                        <span className="pill p-amber mt-1.5">{away === 1 ? 'Tomorrow' : `In ${away} days`}, prepare</span>
+                      ) : null}
+                    </button>
+                  );
+                })
               )}
             </div>
           </section>
@@ -312,13 +350,20 @@ export function BookingCalendar({ data }: { data: CalendarData }) {
   );
 }
 
-function DayItem({ booking, onNotice }: { booking: CalendarBooking; onNotice: (notice: Notice) => void }) {
+function DayItem({
+  booking,
+  canManage,
+  onNotice,
+}: {
+  booking: CalendarBooking;
+  canManage: boolean;
+  onNotice: (notice: Notice) => void;
+}) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [resched, setResched] = useState(false);
-  const [quantity, setQuantity] = useState(String(Math.max(1, booking.quantity ?? 1)));
-  const [starts, setStarts] = useState(booking.startsLocal);
-  const [ends, setEnds] = useState(booking.endsLocal);
+  const [starts, setStarts] = useState(booking.startsLocal ?? '');
+  const [ends, setEnds] = useState(booking.endsLocal ?? '');
 
   const confirm = useConfirm();
 
@@ -342,75 +387,36 @@ function DayItem({ booking, onNotice }: { booking: CalendarBooking; onNotice: (n
     });
   };
 
+  const id = booking.id;
+
   return (
     <div className={`bk-item${booking.conflict ? ' is-clash' : ''}`}>
-      <p className="bk-item-title">{booking.resource}</p>
-      <p className="bk-item-line">{booking.window}</p>
+      <p className="bk-item-title">
+        <span className={`bk-dot bk-${booking.kind}`} aria-hidden="true" /> {booking.title}
+      </p>
+      {booking.chip !== booking.title && booking.kind !== 'service' ? <p className="bk-item-line">{booking.chip}</p> : null}
+      {booking.window ? <p className="bk-item-line">{booking.window}</p> : null}
+      {booking.purpose ? <p className="bk-item-line">{booking.purpose}</p> : null}
+      <p className="bk-item-meta">Requested by {booking.requester}</p>
       <p className="bk-item-meta">
-        Requested by {booking.requester}
-        {booking.trackingNumber ? (
-          <>
-            {' · '}
-            <a href={`/track/${encodeURIComponent(booking.trackingNumber)}`} className="mono text-green hover:underline">
-              {booking.trackingNumber}
-            </a>
-          </>
-        ) : null}
+        {booking.assignee ? `Handled by ${booking.assignee}` : 'Unassigned'}
+        {booking.office ? `, ${booking.office}` : ''}
+      </p>
+      <p className="bk-item-meta">
+        <a href={`/track/${encodeURIComponent(booking.trackingNumber)}`} className="mono text-green hover:underline">
+          {booking.trackingNumber}
+        </a>
       </p>
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
-        <StatusPill status={booking.status} />
-        {booking.quantity ? <span className="pill p-green">Qty: {booking.quantity.toLocaleString()}</span> : null}
+        <span className="pill p-green">{booking.id === null ? booking.requestStatus : `Reservation approved, ${booking.requestStatus}`}</span>
+        {booking.quantity ? <span className="pill p-muted">Qty: {booking.quantity.toLocaleString()}</span> : null}
         {booking.conflict ? <span className="pill p-red">Overlaps another booking</span> : null}
       </div>
 
-      {booking.ownerOnly ? (
+      {id === null || !booking.open || !canManage ? null : booking.ownerOnly ? (
         <p className="bk-item-meta">{booking.ownerOnly}</p>
       ) : (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          {booking.status !== 'approved' ? (
-            <form
-              className="flex items-center gap-1.5"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void run(
-                  () => approveBooking(booking.id, booking.isEquipment ? Number(quantity) : null),
-                  {
-                    title: `Approve this booking of ${booking.resource}?`,
-                    message: 'The slot is held and the requester is told.',
-                    confirmLabel: 'Approve',
-                  },
-                );
-              }}
-            >
-              {/* Equipment: how many are being lent, defaulting to the citizen's ask. */}
-              {booking.isEquipment ? (
-                <>
-                  <label className="sr-only" htmlFor={`bk-qty-${booking.id}`}>
-                    How many to lend
-                  </label>
-                  <input
-                    id={`bk-qty-${booking.id}`}
-                    type="number"
-                    min={1}
-                    step={1}
-                    required
-                    inputMode="numeric"
-                    value={quantity}
-                    onChange={(event) => setQuantity(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (['.', ',', 'e', 'E', '-', '+'].includes(event.key)) {
-                        event.preventDefault();
-                      }
-                    }}
-                    className="st-filter-field inv-num !h-[var(--control-h-sm)]"
-                  />
-                </>
-              ) : null}
-              <button type="submit" disabled={pending} className="cr-btn cr-btn-sm cr-btn-primary">
-                Approve
-              </button>
-            </form>
-          ) : null}
           <button type="button" onClick={() => setResched(!resched)} className="cr-btn cr-btn-sm">
             Reschedule
           </button>
@@ -419,7 +425,7 @@ function DayItem({ booking, onNotice }: { booking: CalendarBooking; onNotice: (n
             disabled={pending}
             className="cr-btn cr-btn-sm cr-btn-danger"
             onClick={() =>
-              void run(() => cancelBooking(booking.id), {
+              void run(() => cancelBooking(id), {
                 title: 'Cancel this booking?',
                 message: 'The slot will be freed.',
                 confirmLabel: 'Cancel booking',
@@ -433,12 +439,12 @@ function DayItem({ booking, onNotice }: { booking: CalendarBooking; onNotice: (n
         </div>
       )}
 
-      {resched ? (
+      {resched && id !== null ? (
         <form
           className="mt-3 space-y-2 border-t border-hairline pt-3"
           onSubmit={(event) => {
             event.preventDefault();
-            void run(() => rescheduleBooking(booking.id, starts, ends), {
+            void run(() => rescheduleBooking(id, starts, ends), {
               title: 'Move this booking?',
               message: 'The requester is told the new time.',
               confirmLabel: 'Reschedule',
@@ -477,14 +483,6 @@ function DayItem({ booking, onNotice }: { booking: CalendarBooking; onNotice: (n
         </form>
       ) : null}
     </div>
-  );
-}
-
-function StatusPill({ status }: { status: string }) {
-  return (
-    <span className={`pill shrink-0 ${status === 'approved' ? 'p-green' : 'p-amber'}`}>
-      {status.charAt(0).toUpperCase() + status.slice(1)}
-    </span>
   );
 }
 
