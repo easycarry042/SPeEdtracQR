@@ -181,7 +181,7 @@ export function RequestTable({
                   {row.submittedAt ?? row.dateShort ?? '—'}
                 </td>
                 <td data-label="Requested by">{row.citizenName || '—'}</td>
-                {showAssignee ? <td data-label="Handled by">{assignmentLabels ? assignmentOf(row) : row.assignedStaff || '—'}</td> : null}
+                {showAssignee ? <td data-label="Handled by">{assignmentLabels ? assignmentOf(row) : row.assignedStaff || (row.assignedTo === null ? 'Unassigned' : '—')}</td> : null}
                 <td className="st-cell-action whitespace-nowrap">
                   <div className="flex items-center gap-3 shrink-0">
                     {onClaim && !row.assignedTo ? (

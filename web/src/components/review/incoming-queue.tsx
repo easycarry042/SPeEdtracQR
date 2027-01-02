@@ -7,7 +7,7 @@ import { useConfirm } from '@/components/confirm-dialog';
 import type { IncomingRow } from '@/lib/domain/quarantine';
 import { routes } from '@/lib/routes';
 
-/** The "Incoming / Unverified" tab: tick requests, then accept or reject them together. */
+/** Held duplicates (the staff view; the supervisor's Task Assignment tab): tick requests, then accept or reject them together. */
 export function IncomingQueue({ rows }: { rows: IncomingRow[] }) {
   const router = useRouter();
   const confirm = useConfirm();

@@ -18,15 +18,14 @@ import type { IncomingRow } from '@/lib/domain/quarantine';
 import { useCompletedHistory } from '@/components/review/use-completed-history';
 
 /**
- * The supervisor desk's three queues (`dashboard.blade.php` lines 124–338).
- *
- * Unassigned / In Progress / Completed replaced the Assignments page, which
- * listed the same work but could not act on it. Opening a row opens the shared
+ * The supervisor desk's three tabs: Review & Approval, Task Assignment (the
+ * unassigned requests, work in flight, and any held duplicates to accept or
+ * reject) and Completed. Opening a row opens the shared
  * Review modal, which assigns, reassigns, denies and drives the stage.
  * Completed is the office's whole history, fetched a page at a time; only its
  * count rides in the page.
  */
-type Tab = 'incoming' | 'pending' | 'inprogress' | 'clearance' | 'completed';
+type Tab = 'inprogress' | 'clearance' | 'completed';
 
 const PER_PAGE = 10;
 
@@ -76,7 +75,8 @@ export function DashboardQueues({
     [active],
   );
 
-  const allLocal = useMemo(() => [...pending, ...active, ...clearance], [pending, active, clearance]);
+  // `active` already holds the unassigned ones.
+  const allLocal = useMemo(() => [...active, ...clearance], [active, clearance]);
   const typeOptions = useMemo(() => {
     const source = tab === 'completed' ? completed : allLocal;
     return source.map((r) => r.documentType);
@@ -88,9 +88,7 @@ export function DashboardQueues({
         ? clearance
         : tab === 'inprogress'
           ? active
-          : tab === 'pending'
-            ? pending
-            : completed;
+          : completed;
 
     if (tab === 'inprogress' && oversightFilter === 'breached') {
       base = base.filter((r) => r.overSla !== null || r.holdOverdueDays !== null);
@@ -133,14 +131,14 @@ export function DashboardQueues({
     }
 
     const found =
-      [...pending, ...active, ...clearance, ...completed].find(
+      [...active, ...clearance, ...completed].find(
         (row) => row.trackingNumber === openTracking,
       ) ?? (initialOpen?.trackingNumber === openTracking ? initialOpen : undefined);
 
     if (found) {
       setOpen(found);
     }
-  }, [openTracking, pending, active, clearance, completed, initialOpen]);
+  }, [openTracking, active, clearance, completed, initialOpen]);
 
   // Keep the open row's data fresh after an action re-renders the server page,
   // so the modal shows the new stage instead of the one it opened with.
@@ -149,12 +147,12 @@ export function DashboardQueues({
       return;
     }
 
-    const refreshed = [...pending, ...active, ...clearance, ...completed].find((row) => row.id === open.id);
+    const refreshed = [...active, ...clearance, ...completed].find((row) => row.id === open.id);
 
     if (refreshed && refreshed !== open) {
       setOpen(refreshed);
     }
-  }, [pending, active, clearance, completed, open]);
+  }, [active, clearance, completed, open]);
 
   const hasFilter = Boolean(query.trim() || staffFilterCount(filter) > 0);
 
@@ -164,10 +162,8 @@ export function DashboardQueues({
         <div className="st-tabs" role="tablist" aria-label="Request queues">
           {(
             [
-              ['clearance', 'Review & Sign-Off', clearance.length],
-              ['inprogress', 'Department Oversight', active.length],
-              ['pending', 'Unassigned', pending.length],
-              ['incoming', 'Incoming / Unverified', incoming.length],
+              ['clearance', 'Review & Approval', clearance.length],
+              ['inprogress', 'Task Assignment', active.length],
               ['completed', 'Completed', completedCount],
             ] as const
           ).map(([key, label, count]) => (
@@ -190,7 +186,7 @@ export function DashboardQueues({
           ))}
         </div>
 
-        <div className={tab === 'incoming' ? 'hidden' : 'flex min-w-0 flex-1 items-center justify-end gap-3'}>
+        <div className="flex min-w-0 flex-1 items-center justify-end gap-3">
           <label htmlFor="requestSearch" className="sr-only">
             Search requests
           </label>
@@ -233,7 +229,7 @@ export function DashboardQueues({
       {tab === 'inprogress' ? (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-hairline bg-gray-50/80 px-4 py-2.5 text-sm">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-bold text-ink-soft uppercase tracking-wider">Oversight Filter:</span>
+            <span className="font-bold text-ink-soft uppercase tracking-wider">Show:</span>
             <button
               type="button"
               className={`pill text-sm cursor-pointer transition-colors ${oversightFilter === 'all' ? 'p-green font-bold' : 'p-muted'}`}
@@ -242,7 +238,7 @@ export function DashboardQueues({
                 setPage(1);
               }}
             >
-              All Ongoing ({active.length})
+              All ({active.length})
             </button>
             <button
               type="button"
@@ -257,14 +253,19 @@ export function DashboardQueues({
             </button>
           </div>
           <span className="text-ink-soft hidden md:inline">
-            Supervisors can review and reassign requests if the assigned staff member is delayed or absent.
+            Assign unclaimed requests, or reassign one when its staff member is delayed or absent.
           </span>
         </div>
       ) : null}
 
-      {tab === 'incoming' ? <IncomingQueue rows={incoming} /> : null}
+      {tab === 'inprogress' && incoming.length > 0 ? (
+        <div className="mb-6">
+          <h3 className="mb-2 font-bold text-status-amber">Possible duplicates to check ({incoming.length})</h3>
+          <IncomingQueue rows={incoming} />
+        </div>
+      ) : null}
 
-      <div className={tab === 'incoming' ? 'hidden' : 'st-card'}>
+      <div className="st-card">
         <RequestTable
           rows={pageItems}
           onOpen={setOpen}
@@ -273,14 +274,12 @@ export function DashboardQueues({
           dateHeading={tab === 'completed' ? 'Completed' : 'Date'}
           actionLabel={
             tab === 'clearance'
-              ? 'Review & Sign-Off'
+              ? 'Review & Approval'
               : tab === 'inprogress'
-                ? 'Oversight / Reassign'
-                : tab === 'pending'
-                  ? 'Review & Assign'
-                  : 'View details'
+                ? 'Assign / Reassign'
+                : 'View details'
           }
-          showAssignee={tab !== 'pending'}
+          showAssignee
           loading={tab === 'completed' && history.loading && !history.data}
           emptyTitle={
             tab === 'completed' && history.failed
@@ -288,14 +287,12 @@ export function DashboardQueues({
               : hasFilter
                 ? 'No requests match'
                 : tab === 'clearance'
-                  ? 'No submissions awaiting review & sign-off'
+                  ? 'No submissions awaiting review & approval'
                   : tab === 'inprogress'
                     ? oversightFilter === 'breached'
-                      ? 'No ongoing requests have breached SLA'
-                      : 'No ongoing requests in department'
-                    : tab === 'completed'
-                      ? 'Nothing completed yet'
-                      : 'No unassigned requests'
+                      ? 'No requests have breached SLA'
+                      : 'No open requests in your office'
+                    : 'Nothing completed yet'
           }
           emptyBody={
             tab === 'completed' && history.failed
@@ -307,10 +304,8 @@ export function DashboardQueues({
                   : tab === 'inprogress'
                     ? oversightFilter === 'breached'
                       ? 'All active requests in your office are currently within their SLA budgets.'
-                      : 'Requests your staff are working on appear here.'
-                    : tab === 'completed'
-                      ? `Every request ${officeName ?? 'your office'} finishes appears here, newest first.`
-                      : 'New citizen submissions awaiting approval will appear here.'
+                      : 'Unassigned requests and those your staff are working on appear here.'
+                    : `Every request ${officeName ?? 'your office'} finishes appears here, newest first.`
           }
         />
 

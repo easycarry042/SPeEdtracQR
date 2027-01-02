@@ -23,8 +23,8 @@ export const metadata: Metadata = { title: 'Dashboard' };
 /**
  * The supervisor desk (`dashboard.blade.php`).
  *
- * Three tabs over the office's citizen requests — Unassigned, In Progress and
- * Completed (the office's whole history, paged) — plus the 4 headline KPI
+ * Three tabs over the office's citizen requests — Review & Approval, Task
+ * Assignment (unassigned and in flight, together) and Completed (the office's whole history, paged) — plus the 3 headline KPI
  * tiles, the 30-day Reports glance strip, and the Staff Workload table.
  *
  * Internal office-to-office requests are NOT here: they travel their own
@@ -186,13 +186,19 @@ export default async function DashboardPage({
           _count: { assigned_to: true },
         }),
     collection(pendingRows, actor),
-    collection(activeRows, actor),
+    // Task Assignment lists both, oldest filing first.
+    collection(
+      [...pendingRows, ...activeRows].sort(
+        (a, b) => (a.created_at?.getTime() ?? 0) - (b.created_at?.getTime() ?? 0) || Number(a.id - b.id),
+      ),
+      actor,
+    ),
     collection(clearanceRows, actor),
   ]);
 
   const openTracking = open ? open.trim().toUpperCase() : null;
   let initialOpen = openTracking
-    ? [...pending, ...active, ...clearance].find((row) => row.trackingNumber === openTracking) ?? null
+    ? [...active, ...clearance].find((row) => row.trackingNumber === openTracking) ?? null
     : null;
 
   if (openTracking && !initialOpen) {
@@ -229,40 +235,28 @@ export default async function DashboardPage({
   const maxActive = Math.max(1, ...staffWorkload.map((m) => m.active_count));
   const allIdle = staffWorkload.every((m) => m.active_count === 0 && m.completed_count === 0);
 
-  const unassignedCount = pending.length;
-
+  // `pending`, `incoming` and `oversight` are older links to what is now Task Assignment.
   const normalizedTab =
     tab === 'signoff' || tab === 'clearance'
       ? 'clearance'
-      : tab === 'oversight' || tab === 'active' || tab === 'inprogress'
+      : ['oversight', 'active', 'inprogress', 'pending', 'incoming'].includes(tab ?? '')
         ? 'inprogress'
-        : tab === 'pending'
-          ? 'pending'
-          : tab === 'completed' || tab === 'done'
-            ? 'completed'
-            : tab === 'incoming'
-              ? 'incoming'
-              : null;
+        : tab === 'completed' || tab === 'done'
+          ? 'completed'
+          : null;
 
   const activeTab =
-    normalizedTab ??
-    (clearance.length > 0
-      ? 'clearance'
-      : active.length > 0
-        ? 'inprogress'
-        : pending.length > 0
-          ? 'pending'
-          : 'clearance');
+    normalizedTab ?? (clearance.length === 0 && (active.length > 0 || incoming.length > 0) ? 'inprogress' : 'clearance');
 
   return (
     <AuthenticatedPage
       title="Dashboard"
     >
       <div className="page-shell page-shell-loose">
-        {/* Headline counts, leading with the Review & Sign-Off queue */}
-        <div className="grid grid-cols-2 gap-3 sm:gap-5 xl:grid-cols-4">
+        {/* Headline counts, leading with the Review & Approval queue */}
+        <div className="grid grid-cols-2 gap-3 sm:gap-5 xl:grid-cols-3">
           <StaffStatTile
-            label="Review & Sign-Off"
+            label="Review & Approval"
             value={clearance.length}
             tone="deep"
             icon="hourglass"
@@ -272,12 +266,6 @@ export default async function DashboardPage({
             value={inProgressCount}
             tone="mid"
             icon="clock"
-          />
-          <StaffStatTile
-            label="Unassigned"
-            value={unassignedCount}
-            tone="bright"
-            icon="people"
           />
           <StaffStatTile
             label="Completed"

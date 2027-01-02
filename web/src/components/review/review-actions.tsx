@@ -451,7 +451,7 @@ export function ReviewActions({
           </div>
           <p className="text-sm text-ink-soft">
             {row.status === DocumentStatus.InReview
-              ? `Submitted by ${row.assignedStaff || 'a colleague'} for supervisor sign-off.`
+              ? `Submitted by ${row.assignedStaff || 'a colleague'} for supervisor approval.`
               : `Currently being processed by ${row.assignedStaff || 'a colleague'}.`}
           </p>
         </section>
@@ -461,11 +461,11 @@ export function ReviewActions({
       {mode === 'staff' && row.isMine && row.status === DocumentStatus.InReview ? (
         <section className="dm-panel-strong space-y-2 text-base text-ink">
           <div className="flex items-center gap-2">
-            <span className="pill p-brass text-sm">Review & Sign-Off</span>
+            <span className="pill p-brass text-sm">Review & Approval</span>
             <p className="font-bold text-green-deep">Awaiting Supervisor Review</p>
           </div>
           <p className="text-sm text-ink-soft">
-            You have completed processing and submitted this request for supervisor sign-off. Once confirmed by your supervisor, the citizen will be notified with claiming details.
+            You have completed processing and submitted this request for supervisor approval. Once confirmed by your supervisor, the citizen will be notified with claiming details.
           </p>
         </section>
       ) : null}
